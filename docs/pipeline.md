@@ -7,7 +7,7 @@ re-run picks up where it stopped. Every step is idempotent.
 ## What runs per row
 
 ```
-ingest  →  generate (optional)  →  thumbnail  →  score (artists)  →  bump version
+ingest  →  generate (optional)  →  thumbnail  →  bump version
 ```
 
 1. **Ingest**. CSV columns are parsed and UPSERTed into `characters`
@@ -27,12 +27,7 @@ ingest  →  generate (optional)  →  thumbnail  →  score (artists)  →  bum
    `thumbs/` folder. Rebuilt only if missing or older than the full
    image.
 
-4. **Score**. Artists only, and only when
-   `[features].scoring_enabled = true`. Runs the
-   `Muinez/artwork-scorer` ConvNeXt model on the artist's render and
-   stores a 0--1 score. Already-scored rows are skipped.
-
-5. **Bump version**. If any earlier step actually did work,
+4. **Bump version**. If any earlier step actually did work,
    `image_version` is set to `int(time.time())`. The web layer reads
    this and appends `?v=<version>` to every image URL so caches see a
    fresh key when the underlying file changes.
@@ -60,7 +55,7 @@ python -m animadex pipeline data/characters.csv --mode characters --dry-run
 Output is one line per row:
 
 ```
-  [3/20] hatsune_miku   *ingest -generate (already present) *thumbnail -score (skipped) *version (v=1737000003)
+  [3/20] hatsune_miku   *ingest -generate (already present) *thumbnail *version (v=1737000003)
 ```
 
 `*` means the step did work; `-` means it ran but had nothing to do.
@@ -73,8 +68,6 @@ Each step is also callable on its own:
 | ---- | ------- |
 | Bulk ingest CSV | `python -m animadex build-db data/characters.csv --mode characters` |
 | Build all missing thumbnails | `python -m animadex build-thumbs --mode all --csv data/characters.csv` |
-| Score every unscored artist | `python -m animadex score` |
-| Sync CivitAI LoRAs | `python -m animadex sync-loras` |
 
 ## Plugging in your own generator
 

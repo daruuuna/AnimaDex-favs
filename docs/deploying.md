@@ -7,7 +7,10 @@ proxy.
 
 ## Production stack
 
-Recommended: gunicorn behind nginx (or Caddy).
+Recommended: gunicorn behind nginx (or Caddy). Note gunicorn is not a
+dependency -- `pip install gunicorn` into the venv first, or just run
+the built-in server (`python -m animadex serve`), which is what
+`./run.sh` does.
 
 ```bash
 pip install gunicorn
@@ -79,16 +82,18 @@ default; cache key is based on URL path, not querystring).
 
 The two things you can't regenerate are:
 
-1. `<data_dir>/animadex.db` -- contact-form messages, hand-curated
-   artist categories, CivitAI LoRA matches, the
-   `loras_synced_at` / `*_built_at` meta keys. Run
+1. `<data_dir>/animadex.db` -- the catalogue plus your `favourites`
+   table, and the `*_built_at` meta keys. Run
    `sqlite3 animadex.db ".backup '/path/to/backup.db'"` for a hot
    backup; cron it nightly.
 2. Your image folders, if you've been generating them locally rather
    than pulling from a deterministic source.
 
-Everything else (the schema, the CSVs, the LoRA matches if you keep
-the CivitAI sync cron) can be rebuilt from scratch.
+Everything else (the schema, the CSVs) can be rebuilt from scratch.
+
+The favourites table is also exportable as CSV or plain text from the
+favourites page, or via `GET /api/favourites/export?format=csv` -- a
+second copy in a format you can feed straight back in.
 
 ## Updates
 

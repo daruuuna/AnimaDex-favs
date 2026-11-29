@@ -2,13 +2,10 @@
 
 Subcommands:
     serve       Start the Flask web app.
-    pipeline    Per-row pipeline driver (ingest + generate + thumb + score).
+    pipeline    Per-row pipeline driver (ingest + generate + thumb).
     build-db    CSV -> SQLite upsert in bulk (no image work).
     build-thumbs Build any missing thumbnails / copyright collages.
-    score       Score every artist with no score yet.
-    sync-loras  Pull character LoRAs from CivitAI.
     import-favourites  Heart everything in an exported favourites file.
-    genkey      Print a fresh hex secret_key for config.toml.
     db-init     Create the schema + data dirs without doing anything else.
 
 Run `python -m animadex <subcommand> --help` for per-command options.
@@ -17,12 +14,10 @@ Run `python -m animadex <subcommand> --help` for per-command options.
 from __future__ import annotations
 
 import argparse
-import os
-import secrets
 import sys
 
 from . import db
-from .config import REPO_ROOT, ensure_dirs, load as load_config
+from .config import ensure_dirs, load as load_config
 
 
 def _cmd_serve(args):
@@ -72,22 +67,6 @@ def _cmd_build_thumbs(args):
         print(f'Built {n} copyright collages.')
 
 
-def _cmd_score(args):
-    from .pipeline.scoring import score_all_pending
-    cfg = load_config()
-    if not cfg.features.scoring_enabled:
-        print('[scoring] features.scoring_enabled is false in config.toml; '
-              'running anyway. Set it to true to integrate scoring with '
-              'the pipeline orchestrator.', file=sys.stderr)
-    score_all_pending(cfg, limit=args.limit)
-
-
-def _cmd_sync_loras(args):
-    from .pipeline.loras import sync
-    cfg = load_config()
-    sync(cfg, full=args.full)
-
-
 def _cmd_import_favourites(args):
     from . import favourite_import as favimport
 
@@ -129,10 +108,6 @@ def _cmd_import_favourites(args):
     return 0
 
 
-def _cmd_genkey(args):
-    print(secrets.token_hex(32))
-
-
 def _cmd_db_init(args):
     cfg = load_config()
     ensure_dirs(cfg)
@@ -151,7 +126,7 @@ def main(argv=None):
     s.set_defaults(func=_cmd_serve)
 
     s = sub.add_parser('pipeline',
-                       help='Per-row pipeline (ingest + image + thumb + score).')
+                       help='Per-row pipeline (ingest + image + thumb).')
     s.add_argument('csv', help='Path to a characters or artists CSV.')
     s.add_argument('--mode', choices=('characters', 'artists'),
                    required=True)
@@ -179,16 +154,6 @@ def main(argv=None):
                    help='Character CSV (required for the copyrights step).')
     s.set_defaults(func=_cmd_build_thumbs)
 
-    s = sub.add_parser('score',
-                       help='Run artwork-scorer over unscored artists.')
-    s.add_argument('--limit', type=int, default=0)
-    s.set_defaults(func=_cmd_score)
-
-    s = sub.add_parser('sync-loras', help='Pull LoRAs from CivitAI.')
-    s.add_argument('--full', action='store_true',
-                   help='Ignore the stored timestamp; full re-sync.')
-    s.set_defaults(func=_cmd_sync_loras)
-
     s = sub.add_parser('import-favourites',
                        help='Heart everything in an exported favourites file.')
     s.add_argument('file',
@@ -198,10 +163,6 @@ def main(argv=None):
     s.add_argument('--dry-run', action='store_true',
                    help='Report what the file holds; write nothing.')
     s.set_defaults(func=_cmd_import_favourites)
-
-    s = sub.add_parser('genkey',
-                       help='Print a fresh hex secret_key for config.toml.')
-    s.set_defaults(func=_cmd_genkey)
 
     s = sub.add_parser('db-init',
                        help='Create the schema and data folders.')

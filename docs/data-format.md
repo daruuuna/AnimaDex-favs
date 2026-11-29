@@ -46,9 +46,6 @@ these lists stays as a plain tag and doesn't become a facet):
 | `count` | no | Popularity, drives the default sort. |
 | `url` | no | External link. |
 
-The `score` column is populated by the artist-scoring step -- don't
-set it by hand unless you want a fixed score.
-
 Example:
 
 ```csv

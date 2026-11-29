@@ -7,7 +7,7 @@ Any value can be overridden by an environment variable named
 `ANIMADEX_<SECTION>_<KEY>` (upper-case). Example:
 
 ```bash
-ANIMADEX_SERVER_PORT=8080 ANIMADEX_ADMIN_PASSWORD=hunter2 ./run.sh
+ANIMADEX_SERVER_PORT=8080 ANIMADEX_PATHS_DATA_DIR=/srv/animadex ./run.sh
 ```
 
 Env vars are the recommended path for production secrets (don't commit
@@ -47,13 +47,8 @@ copyrights/
 host        = "127.0.0.1"
 port        = 5000
 debug       = false
-secret_key  = ""              # required; `python -m animadex genkey`
 trust_proxy = false           # set true if behind nginx/Caddy
 ```
-
-`secret_key` signs the admin session cookie and the contact-form
-captcha tokens. Without it, sessions reset on every restart (the app
-prints a warning).
 
 `trust_proxy = true` makes the rate limiter honour `X-Forwarded-For`.
 Only enable behind a reverse proxy you control.
@@ -90,17 +85,6 @@ Images stay at 604800 (one week) because every URL is cache-busted
 with `?v=<image_version>` whenever the underlying file changes -- a
 new version is a new cache key, so long TTLs are safe.
 
-### `[admin]`
-
-```toml
-username = "admin"
-password = ""                 # empty = admin disabled
-```
-
-If `password` is empty, the `/admin/login` form returns a 503 with a
-message pointing here. The admin inbox at `/admin/messages` only
-matters when the contact form is enabled.
-
 ### `[ratelimit]`
 
 ```toml
@@ -113,22 +97,6 @@ block_seconds = 600           # cool-off after either window trips
 Per-IP sliding-window limiter. `127.0.0.1`, `::1` and the `/static`
 folder are always exempt, so iterating against the running server is
 never throttled. Set `enabled = false` to disable entirely.
-
-### `[features]`
-
-```toml
-scoring_enabled = false       # artwork-scorer; needs requirements-scoring.txt
-loras_enabled   = false       # CivitAI sync; needs internet
-contact_enabled = true        # /api/contact + admin inbox
-```
-
-### `[civitai]`
-
-```toml
-api_key = ""
-```
-
-Optional CivitAI token. Anonymous requests work but are rate-limited.
 
 ### `[generation]`
 
@@ -157,17 +125,4 @@ ANIMADEX_CACHE_API_SECONDS=60 \
 ANIMADEX_CACHE_LANDING_SECONDS=300 \
 ANIMADEX_RATELIMIT_BURST=300/10 \
   gunicorn 'animadex.app:create_app()'
-```
-
-## Generating a secret key
-
-```bash
-python -m animadex genkey
-# prints 64 hex chars; paste into config.toml [server].secret_key
-```
-
-Or via env var:
-
-```bash
-export ANIMADEX_SERVER_SECRET_KEY="$(python -m animadex genkey)"
 ```

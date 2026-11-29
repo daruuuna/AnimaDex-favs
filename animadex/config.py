@@ -36,7 +36,6 @@ class Server:
     host:        str  = "127.0.0.1"
     port:        int  = 5000
     debug:       bool = False
-    secret_key:  str  = ""
     trust_proxy: bool = False
 
 
@@ -57,29 +56,11 @@ class Cache:
 
 
 @dataclass
-class Admin:
-    username: str = "admin"
-    password: str = ""
-
-
-@dataclass
 class RateLimit:
     enabled:       bool = True
     burst:         str  = "150/10"
     sustained:     str  = "2000/300"
     block_seconds: int  = 600
-
-
-@dataclass
-class Features:
-    scoring_enabled: bool = False
-    loras_enabled:   bool = False
-    contact_enabled: bool = True
-
-
-@dataclass
-class CivitAI:
-    api_key: str = ""
 
 
 @dataclass
@@ -94,10 +75,7 @@ class Config:
     server:     Server     = field(default_factory=Server)
     gallery:    Gallery    = field(default_factory=Gallery)
     cache:      Cache      = field(default_factory=Cache)
-    admin:      Admin      = field(default_factory=Admin)
     ratelimit:  RateLimit  = field(default_factory=RateLimit)
-    features:   Features   = field(default_factory=Features)
-    civitai:    CivitAI    = field(default_factory=CivitAI)
     generation: Generation = field(default_factory=Generation)
 
 
@@ -168,9 +146,8 @@ def _config_path() -> Path:
 
 
 def load(path: Path | str | None = None) -> Config:
-    """Load and validate the config. Missing file is allowed (defaults +
-    env overrides apply); missing-but-required values (secret_key,
-    admin password if admin used) are reported by callers."""
+    """Load and validate the config. A missing file is fine -- every key
+    has a default, and env overrides still apply."""
     cfg = Config()
     target = Path(path) if path else _config_path()
     if target.is_file():

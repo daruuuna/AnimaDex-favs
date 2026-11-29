@@ -8,7 +8,6 @@ relying on import-time side effects.
 from __future__ import annotations
 
 import os
-import secrets
 
 from flask import Flask, g
 
@@ -16,10 +15,8 @@ from . import db
 from .config import Config, ensure_dirs, load as load_config
 from .gzip_mw import compress_response
 from .ratelimit import RateLimiter
-from .routes.admin import admin_bp
 from .routes.api_gallery import api as api_gallery_bp
 from .routes.api_images import images_bp
-from .routes.contact import contact_bp
 from .routes.favourites import favourites_bp
 from .routes.pages import pages as pages_bp
 from .routes.sitemap import sitemap_bp
@@ -33,11 +30,6 @@ def create_app(cfg: Config | None = None) -> Flask:
     # absolute URL (SEO meta tags, sitemap).
     setattr(cfg, 'server_origin',
             f'http://{cfg.server.host}:{cfg.server.port}')
-    # Hand-curation routes live behind /api/dev/. They're disabled in
-    # the public repo by default; flip via ANIMADEX_DEV=1 if you need
-    # them for moderation.
-    setattr(cfg, 'features_dev', bool(os.environ.get('ANIMADEX_DEV')))
-
     ensure_dirs(cfg)
     _ensure_database(cfg)
 
@@ -47,12 +39,6 @@ def create_app(cfg: Config | None = None) -> Flask:
     app.config['ANIMADEX'] = cfg
     app.json.sort_keys = False
     app.json.compact = True
-    app.secret_key = cfg.server.secret_key or secrets.token_hex(32)
-    if not cfg.server.secret_key:
-        print('[startup] No server.secret_key set in config.toml -- using '
-              'an ephemeral key. Admin sessions will not survive a '
-              'restart. Generate one with `python -m animadex genkey`.',
-              flush=True)
 
     limiter = RateLimiter(cfg.ratelimit,
                           trust_proxy=cfg.server.trust_proxy)
@@ -80,9 +66,7 @@ def create_app(cfg: Config | None = None) -> Flask:
     app.register_blueprint(api_gallery_bp)
     app.register_blueprint(images_bp)
     app.register_blueprint(sitemap_bp)
-    app.register_blueprint(contact_bp)
     app.register_blueprint(favourites_bp)
-    app.register_blueprint(admin_bp)
 
     return app
 

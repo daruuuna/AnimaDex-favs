@@ -16,9 +16,9 @@
 
   <title>ANIMADEX — Anime character &amp; artist catalogue for the ANIMA AI model</title>
   <meta name="description"
-        content="A catalogue of over {{ char_count }} anime characters and {{ artist_count }} artists rendered with the ANIMA AI model. Searchable by tags, copyright, hair colour, eye colour, gender and CivitAI LoRA availability.">
+        content="A catalogue of over {{ char_count }} anime characters and {{ artist_count }} artists rendered with the ANIMA AI model. Searchable by tags, copyright, hair colour, eye colour and gender.">
   <meta name="keywords"
-        content="anime, AI, ANIMA model, character catalogue, danbooru, artist styles, LoRA, CivitAI, stable diffusion, character prompts">
+        content="anime, AI, ANIMA model, character catalogue, danbooru, artist styles, stable diffusion, character prompts">
   <meta name="robots" content="index, follow">
   <link rel="canonical" href="{{ request.url_root }}">
 
@@ -49,7 +49,7 @@
     "name": "ANIMADEX",
     "alternateName": "Anima character & artist catalogue",
     "url": "{{ request.url_root }}",
-    "description": "A catalogue of over {{ char_count }} anime characters and {{ artist_count }} artists rendered with the ANIMA AI model -- searchable by tags, copyright, traits and CivitAI LoRA availability.",
+    "description": "A catalogue of over {{ char_count }} anime characters and {{ artist_count }} artists rendered with the ANIMA AI model -- searchable by tags, copyright and traits.",
     "inLanguage": "en"
   }
   </script>
@@ -92,6 +92,8 @@
          class="land-btn primary">Browse characters →</a>
       <a href="{{ url_for('pages.index') }}?mode=artists"
          class="land-btn">Browse artists →</a>
+      <a href="{{ url_for('pages.index') }}?mode=copyrights"
+         class="land-btn">Browse copyrights →</a>
       <a href="{{ url_for('pages.index') }}?mode=favourites"
          class="land-btn">♥ My favourites →</a>
     </nav>
@@ -109,18 +111,6 @@
         <h2>Series &amp; filters</h2>
         <p>Browse by series collage, or narrow by hair colour, hair
            length, eye colour, gender and more.</p>
-      </article>
-      <article class="feat">
-        <span class="feat-mark" aria-hidden="true">★</span>
-        <h2>Artwork score</h2>
-        <p>Every artist is scored by an image-quality classifier so you
-           can sort by visual appeal at a glance.</p>
-      </article>
-      <article class="feat">
-        <span class="feat-mark" aria-hidden="true">⌬</span>
-        <h2>CivitAI LoRAs</h2>
-        <p>Characters with an ANIMA LoRA on CivitAI get a capsule —
-           hover the tile to preview the LoRAs available.</p>
       </article>
     </section>
   </main>

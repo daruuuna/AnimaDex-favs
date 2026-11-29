@@ -15,7 +15,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-scoring = ["torch", "torchvision", "transformers"]
 generation = ["requests>=2.31"]
 
 [project.scripts]

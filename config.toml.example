@@ -19,8 +19,6 @@ copyrights_dir   = "${data_dir}/copyrights"
 host        = "127.0.0.1"
 port        = 5000
 debug       = false
-# Required for signed sessions. Generate with `python -m animadex genkey`.
-secret_key  = ""
 # Set true ONLY if AnimaDex sits behind a reverse proxy (nginx/Caddy).
 # Then the X-Forwarded-For header is honoured for rate-limiting.
 trust_proxy = false
@@ -44,12 +42,6 @@ api_seconds       = 0
 image_seconds = 604800
 thumb_seconds = 604800
 
-[admin]
-# /admin/login lets the configured user view and delete contact-form
-# messages. Leave password empty to disable admin entirely.
-username = "admin"
-password = ""
-
 [ratelimit]
 # Per-IP sliding-window rate limit. Format is "count/window-seconds".
 # Real users browsing the gallery hit ~15 requests in 2-3 s; scrapers
@@ -59,20 +51,9 @@ burst         = "150/10"
 sustained     = "2000/300"
 block_seconds = 600
 
-[features]
-# Optional features. Each requires extra setup -- see docs/configuration.md.
-scoring_enabled = false       # needs `pip install -r requirements-scoring.txt`
-loras_enabled   = false       # needs internet; set civitai.api_key for higher rate limits
-contact_enabled = true
-
-[civitai]
-# Optional CivitAI API token, used by the LoRA sync. Anonymous works
-# but is rate-limited. Get one at https://civitai.com/user/account.
-api_key = ""
-
 [generation]
 # Configure ONLY if you want AnimaDex to (re)render images via ComfyUI.
 # Leaving workflow_file empty disables generation -- the pipeline still
-# runs DB + thumbnail + scoring steps for images you place by hand.
+# runs the DB and thumbnail steps for images you place by hand.
 comfyui_url   = "http://127.0.0.1:8188/"
 workflow_file = ""

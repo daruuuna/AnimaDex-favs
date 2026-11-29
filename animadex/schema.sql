@@ -43,7 +43,6 @@ CREATE TABLE IF NOT EXISTS artists (
     url           TEXT NOT NULL DEFAULT '',
     imgname       TEXT NOT NULL,
     thumbname     TEXT NOT NULL,
-    score         REAL,                 -- artwork-scorer 0-1; NULL = unscored
     search_blob   TEXT NOT NULL,
     image_version INTEGER NOT NULL DEFAULT 0
 );
@@ -55,37 +54,6 @@ CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
 );
-
-CREATE TABLE IF NOT EXISTS categories (
-    name TEXT PRIMARY KEY
-);
-CREATE TABLE IF NOT EXISTS artist_categories (
-    artist   TEXT NOT NULL,
-    category TEXT NOT NULL,
-    PRIMARY KEY (artist, category)
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS idx_artcat_cat ON artist_categories(category);
-
-CREATE TABLE IF NOT EXISTS loras (
-    character TEXT NOT NULL,
-    model_id  INTEGER NOT NULL,
-    name      TEXT NOT NULL,
-    url       TEXT NOT NULL,
-    thumb     TEXT,
-    published TEXT,
-    PRIMARY KEY (character, model_id)
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS idx_loras_char ON loras(character);
-
-CREATE TABLE IF NOT EXISTS messages (
-    id         INTEGER PRIMARY KEY,
-    created_at TEXT NOT NULL,
-    reason     TEXT NOT NULL,
-    message    TEXT NOT NULL,
-    ip         TEXT,
-    user_agent TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(id DESC);
 
 -- Per-filename version for copyright collage thumbnails. Copyrights are
 -- a GROUP BY on characters.copyright -- they don't have their own row

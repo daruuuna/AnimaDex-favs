@@ -32,8 +32,7 @@ def _no_store(resp):
 
 def _writable():
     """A read-write connection. The per-request g.db is opened with
-    `PRAGMA query_only`, so writes get their own -- the same arrangement
-    the contact form uses."""
+    `PRAGMA query_only`, so writes take their own connection."""
     return db.connect_rw(current_app.config['ANIMADEX'].paths.database)
 
 

@@ -2,8 +2,8 @@
 
 Two windows per IP: a short burst and a longer sustained one. Either
 tripping starts a configurable cool-off in which further requests get
-HTTP 429 + Retry-After. Dev routes, /static, and localhost are exempt
-so iteration is never throttled.
+HTTP 429 + Retry-After. /static and localhost are exempt so browsing
+is never throttled.
 
 Configured from `[ratelimit]` in config.toml.
 """
@@ -59,7 +59,7 @@ class RateLimiter:
         if not self.enabled:
             return None
         path = request.path
-        if path.startswith('/api/dev/') or path.startswith('/static/'):
+        if path.startswith('/static/'):
             return None
         ip = self.client_ip()
         if ip in _RATE_EXEMPT_IPS:

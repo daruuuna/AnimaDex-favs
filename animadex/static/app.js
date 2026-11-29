@@ -11,7 +11,7 @@ const MODES = {
   },
   artists: {
     noun: 'artist',
-    facets: ['artist', 'score', 'category'],
+    facets: ['artist'],
     placeholder: n => `Search ${n} artists by name…`,
     countLabel: 'Image Count',
   },
@@ -29,11 +29,9 @@ const MODES = {
   },
 };
 const DEFAULT_OPEN = new Set();   // every facet group starts collapsed
-const DEV = window.ANIMADEX_DEV === true;   // run: python app.py --dev
 const FACET_LABELS = {
   character:'Character', copyright:'Series', hair_color:'Hair',
   hair_length:'Length', eye_color:'Eyes', gender:'Gender', artist:'Artist',
-  score:'Score', category:'Classifications',
 };
 
 function freshFilters(mode){
@@ -50,11 +48,6 @@ const state = {
   page: 1,
   total: 0,
   pages: 1,
-  activeCat: '',              // dev mode: the category being tagged
-  catMembers: new Set(),      // dev mode: artist slugs in activeCat
-  regenMode: false,           // dev mode: character regenerate toggle
-  regenning: new Set(),       // dev mode: slugs regenerating in background
-  lorasOnly: false,           // characters: only those with a CivitAI LoRA
   // favourites: which datasets to show. Both by default; empty means the
   // user unticked both, which really does mean "show nothing".
   favKinds: new Set(['characters', 'artists']),
@@ -68,7 +61,6 @@ const facetsEl   = $('#facets');
 const chipsEl    = $('#chips');
 const resultEl   = $('#resultcount');
 const clearBtn   = $('#clearall');
-const browseMenu = $('#browsemenu');
 
 const facetOf = () => MODES[state.mode].facets;
 const apiURL  = path => '/api/' + state.mode + path;
@@ -312,12 +304,7 @@ function tileHTML(c){
         <button class="copybtn" data-copy="trigger">
           <span class="ic">⧉</span> Copy @artist</button>
       </div>`;
-    const scoreBadge = c.score != null
-      ? `<span class="scorebadge"><i>SCORE</i> ` +
-        `${Math.round(c.score * 100)}%</span>`
-      : '';
-    meta = `<div class="name" title="${esc(c.name)}">${esc(c.name)}</div>
-      ${scoreBadge}`;
+    meta = `<div class="name" title="${esc(c.name)}">${esc(c.name)}</div>`;
   } else {
     const tags = c.tags.map(t => `<span class="tag">${esc(t)}</span>`)
                        .join('');
@@ -347,8 +334,6 @@ function tileHTML(c){
          title="${esc(c.copyright_name)}">${esc(c.copyright_name)}</a>`;
   }
 
-  const loraCap = (kind === 'characters' && c.loras && c.loras.length)
-    ? '<span class="lora-cap">+ LORA</span>' : '';
   // On the favourites page characters and artists share a grid, so each
   // tile says which it is.
   const kindBadge = mode === 'favourites'
@@ -361,7 +346,7 @@ function tileHTML(c){
     <div class="thumb">
       ${ph}${shot}
       <div class="tbadges">
-        ${loraCap}${kindBadge}<div class="badge"><i>▲</i> ${fmt(c.count)}</div>
+        ${kindBadge}<div class="badge"><i>▲</i> ${fmt(c.count)}</div>
       </div>
       <div class="overlay">${overlay}</div>
       ${favBtnHTML(favs[kind] && favs[kind].has(c.slug))}
@@ -390,7 +375,6 @@ function buildParams(page){
   p.set('page', page);
   for (const f of facetOf())
     for (const v of state.filters[f]) p.append(f, v);
-  if (state.lorasOnly) p.set('loras', '1');
   appendFavKinds(p);
   return p;
 }
@@ -406,7 +390,6 @@ function urlFor(page){
   if (page > 1) p.set('page', page);
   for (const f of facetOf())
     for (const v of state.filters[f]) p.append(f, v);
-  if (state.lorasOnly) p.set('loras', '1');
   appendFavKinds(p);
   const qs = p.toString();
   return location.pathname + (qs ? '?' + qs : '');
@@ -418,19 +401,14 @@ function syncURL(page, push){
   else history.replaceState({}, '', url);
 }
 
-/* Sort options are per-view: Score only makes sense for Artists, and
-   "Recently Added" (when you hearted it) only exists for Favourites --
+/* Sort options are per-view: "Recently Added" only exists for Favourites,
    so a sort carried over from another view falls back to Image Count. */
 function syncSortControls(){
-  if (state.sort === 'score' && state.mode !== 'artists')
-    state.sort = 'count';
   if (state.sort === 'recent' && state.mode !== 'favourites')
     state.sort = 'count';
   if (state.mode === 'favourites' && state.sort === 'count')
     state.sort = 'recent';
   const sortEl = $('#sort');
-  sortEl.querySelector('[data-sort="score"]').hidden =
-    state.mode !== 'artists';
   sortEl.querySelector('[data-sort="recent"]').hidden =
     state.mode !== 'favourites';
   sortEl.querySelectorAll('button').forEach(b =>
@@ -444,12 +422,11 @@ function applyURL(){
   state.mode = MODES[mode] ? mode : 'characters';
   state.q = p.get('q') || '';
   const sortParam = p.get('sort');
-  state.sort = (sortParam === 'az' || sortParam === 'score'
-                || sortParam === 'random' || sortParam === 'recent')
+  state.sort = (sortParam === 'az' || sortParam === 'random'
+                || sortParam === 'recent')
     ? sortParam : 'count';
   const seedParam = parseInt(p.get('seed'), 10);
   state.seed = (state.sort === 'random' && seedParam > 0) ? seedParam : null;
-  state.lorasOnly = p.get('loras') === '1';
   state.favKinds = p.has('kind')
     ? new Set(p.getAll('kind')
         .filter(v => v === 'characters' || v === 'artists'))
@@ -467,8 +444,6 @@ function applyURL(){
   $('#q').value = state.q;
   $('#modeswitch').querySelectorAll('button').forEach(b =>
     b.classList.toggle('on', b.dataset.mode === state.mode));
-  browseMenu.querySelectorAll('[data-browse]').forEach(b =>
-    b.classList.toggle('on', b.dataset.browse === state.mode));
   syncSortControls();
   syncFavBtn();
   document.body.classList.toggle('no-sidebar', facetOf().length === 0);
@@ -495,12 +470,6 @@ async function runSearch(page){
     if (seq !== searchSeq) return;          // a newer search superseded us
 
     gallery.innerHTML = data.results.map(tileHTML).join('');
-    applyTagState();
-    applyRegenState();
-    loraData = {};
-    for (const c of data.results)
-      if (c.loras && c.loras.length) loraData[c.slug] = c.loras;
-    hideLoraPanel();
     state.total = data.total;
     state.pages = data.pages;
 
@@ -703,21 +672,7 @@ async function loadFacets(){
     (data.total || 0).toLocaleString());
   $('#sort').querySelector('[data-sort="count"]').textContent =
     MODES[state.mode].countLabel;
-  $('#artist-note').hidden = state.mode !== 'artists';
   $('#fav-note').hidden = state.mode !== 'favourites';
-  const lf = $('#loras-filter');
-  lf.hidden = state.mode !== 'characters';
-  $('#loras-only').checked = state.lorasOnly;
-  lf.classList.toggle('on', state.lorasOnly);
-  if (DEV){
-    $('#devbar').hidden = state.mode !== 'artists';
-    $('#devbar-regen').hidden = state.mode !== 'characters';
-    if (state.mode === 'artists'){
-      await loadDevCategories();
-      await setActiveCat(state.activeCat);
-    }
-    setRegenMode(state.regenMode);
-  }
 }
 
 /* ===== active filter chips ========================================== */
@@ -734,7 +689,7 @@ function refreshChips(){
     }
   }
   chipsEl.innerHTML = chips.join('');
-  clearBtn.hidden = count === 0 && !state.q && !state.lorasOnly;
+  clearBtn.hidden = count === 0 && !state.q;
 
   for (const f of facetOf()){
     const b = document.querySelector(`[data-count="${f}"]`);
@@ -788,7 +743,7 @@ function openPreview(tile){
   modal.classList.add('loading');
   modalImg.removeAttribute('src');
   modalName.textContent = tile.querySelector('.name').textContent;
-  const sub = tile.querySelector('.copyright, .subtag, .scorebadge');
+  const sub = tile.querySelector('.copyright, .subtag');
   modalSub.textContent = sub ? sub.textContent : '';
   modal.hidden = false;
   document.body.classList.add('noscroll');
@@ -817,7 +772,6 @@ function switchMode(mode, preset){
   $('#q').value = '';
   state.filters = freshFilters(mode);
   state.labels = {};
-  state.lorasOnly = false;
   state.favKinds = new Set(['characters', 'artists']);
   if (preset){                          // pre-apply a filter (e.g. series)
     state.filters[preset.facet] = new Set([preset.value]);
@@ -825,8 +779,6 @@ function switchMode(mode, preset){
   }
   $('#modeswitch').querySelectorAll('button').forEach(b =>
     b.classList.toggle('on', b.dataset.mode === mode));
-  browseMenu.querySelectorAll('[data-browse]').forEach(b =>
-    b.classList.toggle('on', b.dataset.browse === mode));
   document.body.classList.toggle('no-sidebar',
     MODES[mode].facets.length === 0);
   syncSortControls();
@@ -836,327 +788,7 @@ function switchMode(mode, preset){
   go(1);
 }
 
-/* ===== dev mode: hand-curated artist categories ===================== */
-const devSel  = $('#dev-cat');
-const devHint = $('#dev-hint');
-
-async function loadDevCategories(){
-  if (!DEV) return;
-  let values = [];
-  try {
-    values = ((await (await fetch('/api/artists/facet/category')).json())
-              .values) || [];
-  } catch {/* leave the list empty */}
-  devSel.innerHTML = '<option value="">— pick a classification —</option>' +
-    values.map(v =>
-      `<option value="${esc(v.value)}">${esc(v.label)} · ${v.count}</option>`)
-      .join('');
-  devSel.value = state.activeCat;
-}
-
-async function setActiveCat(name){
-  state.activeCat = name;
-  if (name){
-    try {
-      const data = await (await fetch('/api/dev/category/members?name=' +
-        encodeURIComponent(name))).json();
-      state.catMembers = new Set(data.members || []);
-    } catch { state.catMembers = new Set(); }
-  } else {
-    state.catMembers = new Set();
-  }
-  devHint.textContent = name
-    ? `Click an artist tile to tag / untag it as "${name}".`
-    : 'Pick or add a classification, then click tiles to tag them.';
-  applyTagState();
-}
-
-/* highlight the rendered tiles that belong to the active category */
-function applyTagState(){
-  const live = DEV && state.mode === 'artists' && !!state.activeCat;
-  gallery.classList.toggle('tagging', live);
-  gallery.querySelectorAll('.tile').forEach(t =>
-    t.classList.toggle('tagged',
-      live && state.catMembers.has(t.dataset.slug)));
-}
-
-async function toggleArtistCategory(tile){
-  const slug = tile.dataset.slug, cat = state.activeCat;
-  try {
-    const res = await fetch('/api/dev/category/toggle', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ artist: slug, category: cat }),
-    });
-    if (!res.ok) throw 0;
-    const data = await res.json();
-    if (data.member) state.catMembers.add(slug);
-    else state.catMembers.delete(slug);
-    tile.classList.toggle('tagged', data.member);
-    toast(data.member ? `Tagged "${cat}"` : `Removed from "${cat}"`);
-  } catch { toast('Could not update classification'); }
-}
-
-async function devAddCategory(){
-  const box = $('#dev-new'), name = box.value.trim();
-  if (!name) return;
-  try {
-    const res = await fetch('/api/dev/category/create', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
-    });
-    if (!res.ok) throw 0;
-    box.value = '';
-    await loadDevCategories();
-    devSel.value = name;
-    await setActiveCat(name);
-    reloadFacet('category');
-    toast(`Classification "${name}" added`);
-  } catch { toast('Could not add classification'); }
-}
-
-async function devDeleteCategory(){
-  const name = devSel.value;
-  if (!name){ toast('Pick a classification to delete first'); return; }
-  if (!confirm(`Delete classification "${name}"? ` +
-               'It will be removed from every artist.')) return;
-  try {
-    const res = await fetch('/api/dev/category/delete', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
-    });
-    if (!res.ok) throw 0;
-    await setActiveCat('');
-    await loadDevCategories();
-    reloadFacet('category');
-    toast(`Classification "${name}" deleted`);
-  } catch { toast('Could not delete classification'); }
-}
-
-if (DEV){
-  devSel.addEventListener('change', () => setActiveCat(devSel.value));
-  $('#dev-add').addEventListener('click', devAddCategory);
-  $('#dev-new').addEventListener('keydown', e => {
-    if (e.key === 'Enter'){ e.preventDefault(); devAddCategory(); }
-  });
-  $('#dev-del').addEventListener('click', devDeleteCategory);
-}
-
-/* ----- dev: regenerate a character render --------------------------- */
-let regenSlug = '', regenTile = null;
-
-function setRegenMode(on){
-  state.regenMode = on;
-  $('#regen-toggle').classList.toggle('on', on);
-  gallery.classList.toggle('regen-mode', on && state.mode === 'characters');
-  $('#regen-hint').textContent = on
-    ? 'Click a character to edit its prompt and regenerate.' : '';
-}
-
-function openRegen(tile){
-  regenSlug = tile.dataset.slug;
-  regenTile = tile;
-  const trigEl = tile.querySelector('.ov-trigger');
-  const trigger = trigEl ? trigEl.textContent.trim() : '';
-  const tags = [...tile.querySelectorAll('.ov-tags .tag')]
-    .map(t => t.textContent.trim());
-  $('#regen-title').textContent =
-    'Regenerate · ' + tile.querySelector('.name').textContent;
-  $('#regen-tags').value = [trigger, ...tags].filter(Boolean).join(', ');
-  const st = $('#regen-status');
-  st.textContent = ''; st.className = 'regen-status';
-  $('#regen-go').disabled = false;
-  $('#regen-modal').hidden = false;
-  document.body.classList.add('noscroll');
-  $('#regen-tags').focus();
-}
-
-function closeRegen(){
-  $('#regen-modal').hidden = true;
-  document.body.classList.remove('noscroll');
-}
-
-function doRegen(){
-  const tags = $('#regen-tags').value.trim();
-  const st = $('#regen-status');
-  if (!tags){
-    st.className = 'regen-status err';
-    st.textContent = 'Enter some prompt tags first.';
-    return;
-  }
-  const slug = regenSlug;
-  const name = regenTile
-    ? regenTile.querySelector('.name').textContent : slug;
-  closeRegen();                    // free the user to carry on immediately
-  startRegen(slug, tags, name);
-}
-
-/* fire a regeneration in the background -- the user can queue more */
-function startRegen(slug, tags, name){
-  state.regenning.add(slug);
-  markTileRegen(slug, true);
-  toast('Regenerating ' + name + ' …');
-  fetch('/api/dev/regenerate', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ slug, tags }),
-  }).then(async res => {
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok)
-      throw new Error(data.error || ('HTTP ' + res.status));
-    state.regenning.delete(slug);
-    finishRegen(slug, true);
-    toast('Regenerated ' + name);
-  }).catch(err => {
-    state.regenning.delete(slug);
-    finishRegen(slug, false);
-    toast('Regen failed: ' + name + ' — ' + err.message);
-  });
-}
-
-/* toggle the working-spinner overlay on a tile, looked up live by slug */
-function markTileRegen(slug, on){
-  const tile = gallery.querySelector(
-    '.tile[data-slug="' + CSS.escape(slug) + '"]');
-  if (!tile) return;
-  tile.classList.toggle('regenerating', on);
-  let spin = tile.querySelector('.regen-spin');
-  if (on && !spin){
-    spin = document.createElement('div');
-    spin.className = 'regen-spin';
-    spin.innerHTML = '<span class="regen-spinner"></span>';
-    (tile.querySelector('.thumb') || tile).appendChild(spin);
-  } else if (!on && spin){
-    spin.remove();
-  }
-}
-
-function finishRegen(slug, ok){
-  markTileRegen(slug, false);
-  if (!ok) return;
-  const tile = gallery.querySelector(
-    '.tile[data-slug="' + CSS.escape(slug) + '"]');
-  const img = tile && tile.querySelector('img.shot');
-  if (img) img.src = img.src.split('?')[0] + '?v=' + Date.now();
-}
-
-/* re-apply spinners after the gallery re-renders (e.g. pagination) */
-function applyRegenState(){
-  for (const slug of state.regenning) markTileRegen(slug, true);
-}
-
-if (DEV){
-  $('#regen-toggle').addEventListener('click',
-    () => setRegenMode(!state.regenMode));
-  $('#regen-go').addEventListener('click', doRegen);
-  $('#regen-modal').addEventListener('click', e => {
-    if (e.target.id === 'regen-modal' || e.target.closest('[data-rclose]'))
-      closeRegen();
-  });
-}
-
-/* ===== LoRA capsule + hover panel =================================== */
-let loraData = {};                 // character slug -> [{name, url, thumb}]
-const loraPanel = $('#lora-panel');
-let loraHideTimer = 0;
-let loraPanelSlug = '';
-
-function loraItemHTML(l){
-  const thumb = l.thumb
-    ? `<img class="lora-thumb" src="${esc(l.thumb)}" loading="lazy" alt=""
-            onerror="this.style.display='none'">`
-    : '<div class="lora-thumb"></div>';
-  return `<a class="lora-item" href="${esc(l.url)}" target="_blank"
-            rel="noopener">${thumb}` +
-    `<span class="lora-name">${esc(l.name)}</span></a>`;
-}
-
-function openLoraPanel(tile){
-  clearTimeout(loraHideTimer);
-  const slug = tile.dataset.slug;
-  const loras = loraData[slug];
-  if (!loras) return;
-  if (loraPanelSlug === slug && loraPanel.classList.contains('show')) return;
-  loraPanelSlug = slug;
-  loraPanel.innerHTML =
-    '<div class="lora-head">AVAILABLE ON CIVITAI</div>' +
-    '<div class="lora-list">' + loras.map(loraItemHTML).join('') + '</div>' +
-    '<div class="lora-foot">ANIMADEX is not endorsed by CivitAI</div>';
-  loraPanel.classList.remove('on-left');
-
-  const r = tile.getBoundingClientRect();
-  const W = 300, M = 12, TOP = 72;
-  let left = r.right;
-  if (left + W > window.innerWidth - M){       // no room -> flip to the left
-    left = r.left - W;
-    loraPanel.classList.add('on-left');
-  }
-  loraPanel.style.left = Math.max(M, left) + 'px';
-  loraPanel.style.top = '-9999px';
-  loraPanel.classList.add('show');
-  let top = r.top;
-  if (top + loraPanel.offsetHeight > window.innerHeight - M)
-    top = window.innerHeight - M - loraPanel.offsetHeight;
-  loraPanel.style.top = Math.max(TOP, top) + 'px';
-}
-
-function hideLoraPanel(){
-  loraPanel.classList.remove('show');
-  loraPanelSlug = '';
-}
-
-function scheduleHideLora(){
-  clearTimeout(loraHideTimer);
-  loraHideTimer = setTimeout(hideLoraPanel, 160);
-}
-
-gallery.addEventListener('mouseover', e => {
-  const tile = e.target.closest('.tile');
-  if (tile && loraData[tile.dataset.slug]) openLoraPanel(tile);
-});
-gallery.addEventListener('mouseout', e => {
-  const tile = e.target.closest('.tile');
-  if (tile && loraData[tile.dataset.slug]) scheduleHideLora();
-});
-loraPanel.addEventListener('mouseover', () => clearTimeout(loraHideTimer));
-loraPanel.addEventListener('mouseout', scheduleHideLora);
-window.addEventListener('scroll', hideLoraPanel, { passive: true });
-
-if (DEV){
-  $('#lora-sync-btn').addEventListener('click', async () => {
-    const btn = $('#lora-sync-btn'), label = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = 'Syncing…';
-    try {
-      const res = await fetch('/api/dev/sync-loras', { method: 'POST' });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok)
-        throw new Error(data.message || ('HTTP ' + res.status));
-      toast('LoRAs synced — ' + (data.message || 'done'));
-      runSearch(state.page);
-    } catch (e){
-      toast('LoRA sync failed: ' + e.message);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = label;
-    }
-  });
-}
-
 /* ===== events ======================================================= */
-// "Browse by" dropdown
-browseMenu.querySelector('.navmenu-btn').addEventListener('click', e => {
-  e.stopPropagation();
-  browseMenu.classList.toggle('open');
-});
-browseMenu.addEventListener('click', e => {
-  const item = e.target.closest('[data-browse]');
-  if (!item) return;
-  browseMenu.classList.remove('open');
-  switchMode(item.dataset.browse);
-});
-document.addEventListener('click', e => {
-  if (!browseMenu.contains(e.target)) browseMenu.classList.remove('open');
-});
-
 // dataset toggle
 $('#modeswitch').addEventListener('click', e => {
   const btn = e.target.closest('button');
@@ -1251,62 +883,6 @@ facetsEl.addEventListener('change', e => {
   toggleFilter(cb.dataset.facet, cb.value, cb.dataset.label, cb.checked);
 });
 
-// "LoRAs Available" toggle (a standalone checkbox below the facets)
-$('#loras-only').addEventListener('change', e => {
-  state.lorasOnly = e.target.checked;
-  $('#loras-filter').classList.toggle('on', e.target.checked);
-  refreshChips();
-  go(1);
-});
-
-// "?" help popup next to the LoRAs checkbox
-(() => {
-  const btn = $('#lora-help-btn');
-  const pop = $('#lora-help-pop');
-  const close = $('#lora-help-close');
-
-  function place(){
-    const r = btn.getBoundingClientRect();
-    const pw = pop.offsetWidth, ph = pop.offsetHeight;
-    // prefer to the right of the sidebar; fall back to the left if it
-    // would overflow the viewport.
-    let left = r.right + 10;
-    if (left + pw > window.innerWidth - 8)
-      left = Math.max(8, r.left - pw - 10);
-    let top = r.top - 4;
-    if (top + ph > window.innerHeight - 8)
-      top = Math.max(8, window.innerHeight - 8 - ph);
-    pop.style.left = left + 'px';
-    pop.style.top  = top  + 'px';
-  }
-  function toggle(open){
-    const want = open ?? pop.hidden;
-    pop.hidden = !want;
-    btn.setAttribute('aria-expanded', String(want));
-    if (want) place();
-  }
-  btn.addEventListener('click', e => {
-    // a button inside a <label> shouldn't toggle its checkbox.
-    e.preventDefault(); e.stopPropagation();
-    toggle();
-  });
-  close.addEventListener('click', e => {
-    e.preventDefault(); e.stopPropagation();
-    toggle(false);
-  });
-  // dismiss on outside click / Escape; reposition on viewport changes.
-  document.addEventListener('click', e => {
-    if (!pop.hidden && !pop.contains(e.target) && !btn.contains(e.target))
-      toggle(false);
-  });
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && !pop.hidden) toggle(false);
-  });
-  window.addEventListener('resize', () => { if (!pop.hidden) place(); });
-  window.addEventListener('scroll',
-    () => { if (!pop.hidden) place(); }, true);
-})();
-
 // active-chip removal
 chipsEl.addEventListener('click', e => {
   const chip = e.target.closest('.achip');
@@ -1325,9 +901,6 @@ clearBtn.addEventListener('click', () => {
   state.q = '';
   $('#q').value = '';
   state.filters = freshFilters(state.mode);
-  state.lorasOnly = false;
-  $('#loras-only').checked = false;
-  $('#loras-filter').classList.remove('on');
   facetsEl.querySelectorAll('input:checked').forEach(b => {
     b.checked = false; b.closest('.fopt').classList.remove('on');
   });
@@ -1383,21 +956,6 @@ gallery.addEventListener('click', e => {
   if (e.target.closest('.tile-fav-btn')){
     e.preventDefault();
     toggleFavourite(tile);
-    return;
-  }
-
-  // DEV: with a category active, a plain click on an artist tile toggles
-  // its membership (the overlay buttons and links still work normally).
-  if (DEV && state.mode === 'artists' && state.activeCat &&
-      !e.target.closest('.actbtn, .copybtn, a')){
-    toggleArtistCategory(tile);
-    return;
-  }
-
-  // DEV: in regen mode, clicking a character tile opens the prompt editor
-  if (DEV && state.mode === 'characters' && state.regenMode &&
-      !e.target.closest('.actbtn, .copybtn, a')){
-    openRegen(tile);
     return;
   }
 
@@ -1457,8 +1015,6 @@ pagerEl.addEventListener('click', e => {
 // keyboard: "/" focuses search, Escape closes modal / clears search
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !modal.hidden){ closePreview(); return; }
-  if (e.key === 'Escape' && !$('#regen-modal').hidden){ closeRegen(); return; }
-  if (e.key === 'Escape' && !$('#contact-modal').hidden){ closeContact(); return; }
   const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
   if (e.key === '/' && !typing){ e.preventDefault(); $('#q').focus(); }
   if (e.key === 'Escape' && document.activeElement === $('#q')){
@@ -1469,97 +1025,11 @@ document.addEventListener('keydown', e => {
 // browser back / forward -- restore the view from the URL
 window.addEventListener('popstate', applyURL);
 
-/* ===== contact form ================================================= */
-const contactModal = $('#contact-modal');
-const contactForm = $('#contact-form');
-const contactReason = $('#contact-reason');
-const contactStatus = $('#contact-status');
-const contactQuestion = $('#contact-question');
-const contactAnswer = $('#contact-answer');
-
-const LORA_HINT = 'For a LoRA takedown please include the LoRA name and '
-  + 'a link to its CivitAI page in the message.';
-
-async function loadCaptcha(){
-  contactQuestion.textContent = '…';
-  try {
-    const d = await (await fetch('/api/contact/captcha')).json();
-    contactQuestion.textContent = d.question + ' =';
-    contactForm.dataset.token = d.token;
-    contactForm.dataset.expires = d.expires;
-  } catch {
-    contactQuestion.textContent = '(captcha failed to load)';
-  }
-}
-
-async function openContact(){
-  contactForm.reset();
-  contactStatus.textContent = '';
-  contactStatus.className = 'cmodal-status';
-  $('#contact-hint').hidden = true;
-  $('#contact-honey').value = '';
-  contactModal.hidden = false;
-  document.body.classList.add('noscroll');
-  await loadCaptcha();
-  contactReason.focus();
-}
-
-function closeContact(){
-  contactModal.hidden = true;
-  document.body.classList.remove('noscroll');
-}
-
-$('#contact-open').addEventListener('click', openContact);
-contactReason.addEventListener('change', () => {
-  const isLora = contactReason.value === 'lora_takedown';
-  const h = $('#contact-hint');
-  h.textContent = LORA_HINT;
-  h.hidden = !isLora;
-});
-contactModal.addEventListener('click', e => {
-  if (e.target === contactModal || e.target.closest('[data-cclose]'))
-    closeContact();
-});
-contactForm.addEventListener('submit', async e => {
-  e.preventDefault();
-  const submitBtn = contactForm.querySelector('button[type=submit]');
-  contactStatus.className = 'cmodal-status';
-  contactStatus.textContent = 'Sending…';
-  submitBtn.disabled = true;
-  try {
-    const res = await fetch('/api/contact', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        reason: contactReason.value,
-        message: $('#contact-message').value,
-        answer: contactAnswer.value,
-        token: contactForm.dataset.token,
-        expires: Number(contactForm.dataset.expires),
-        honeypot: $('#contact-honey').value,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok)
-      throw new Error(data.error || ('HTTP ' + res.status));
-    contactStatus.className = 'cmodal-status ok';
-    contactStatus.textContent = 'Thanks — message sent.';
-    toast('Message sent');
-    setTimeout(closeContact, 1200);
-  } catch (err) {
-    contactStatus.className = 'cmodal-status err';
-    contactStatus.textContent = err.message;
-    loadCaptcha();              // refresh the captcha on failure
-  } finally {
-    submitBtn.disabled = false;
-  }
-});
-
 /* ===== mobile drawer ================================================ */
-/* Below 760px the modeswitch / sort / Browse-by menu are reparented
-   from the topbar into the sidebar, and the sidebar becomes a fixed
-   slide-in drawer. We move the actual DOM nodes (not clones) so every
-   existing event listener on them keeps working without rebinding. */
+/* Below 760px the modeswitch and sort controls are reparented from the
+   topbar into the sidebar, and the sidebar becomes a fixed slide-in
+   drawer. We move the actual DOM nodes (not clones) so every existing
+   event listener on them keeps working without rebinding. */
 (() => {
   const mql       = window.matchMedia('(max-width: 760px)');
   const topbar    = document.querySelector('.topbar');
@@ -1568,28 +1038,25 @@ contactForm.addEventListener('submit', async e => {
   const sidebarTitle = sidebar.querySelector('.sidebar-title');
   const modeswitch = $('#modeswitch');
   const sort       = $('#sort');
-  const navmenu    = $('#browsemenu');
 
   // Original positions so we can restore them when crossing back.
   const home = {
     modeswitch: { parent: topbar, before: searchEl },
     sort:       { parent: topbar, before: null      },   // last child
-    navmenu:    { parent: topbar, before: modeswitch },
   };
 
   let layout = null;   // 'mobile' | 'desktop'
 
   function toMobile(){
     // Insert in REVERSE so the final on-screen order is
-    // modeswitch -> sort -> navmenu -> (sidebar-title -> facets).
-    sidebar.insertBefore(navmenu,    sidebarTitle);
-    sidebar.insertBefore(sort,       navmenu);
+    // modeswitch -> sort -> (sidebar-title -> facets).
+    sidebar.insertBefore(sort,       sidebarTitle);
     sidebar.insertBefore(modeswitch, sort);
   }
   function toDesktop(){
     closeDrawer();
     for (const [key, pos] of Object.entries(home)){
-      const el = { modeswitch, sort, navmenu }[key];
+      const el = { modeswitch, sort }[key];
       if (pos.before) pos.parent.insertBefore(el, pos.before);
       else            pos.parent.appendChild(el);
     }

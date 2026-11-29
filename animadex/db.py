@@ -40,23 +40,14 @@ GENDER_TAGS = {'1boy': 'Male', '1girl': 'Female', '1other': 'Ambiguous',
 
 CHARACTER_FACETS = ('character', 'copyright', 'hair_color', 'hair_length',
                     'eye_color', 'gender')
-ARTIST_FACETS = ('artist', 'score', 'category')
+ARTIST_FACETS = ('artist',)
 FACET_LABELS = {
     'character': 'Character', 'copyright': 'Copyright',
     'hair_color': 'Hair Color', 'hair_length': 'Hair Length',
     'eye_color': 'Eye Color', 'gender': 'Gender', 'artist': 'Artist',
-    'score': 'Score', 'category': 'Classifications',
 }
 _TRAIT_FACETS = ('hair_color', 'hair_length', 'eye_color', 'gender')
 _HAIR_LENGTH_RANK = {t: i for i, t in enumerate(HAIR_LENGTH_ORDER)}
-
-SCORE_BUCKETS = (
-    ('5', '50% and up', 0.50, 1.01),
-    ('4', '40 - 50%',   0.40, 0.50),
-    ('3', '30 - 40%',   0.30, 0.40),
-    ('2', '20 - 30%',   0.20, 0.30),
-    ('1', 'Under 20%',  0.00, 0.20),
-)
 
 CSV_COLUMNS = ('character', 'copyright', 'name', 'name_lower',
                'copyright_name', 'trigger', 'core_tags', 'count', 'url',
@@ -67,7 +58,7 @@ ARTIST_CSV_COLUMNS = ('artist', 'name', 'name_lower', 'trigger', 'count',
 _CHAR_RESULT = ('character', 'copyright', 'name', 'copyright_name',
                 'trigger', 'core_tags', 'count', 'url',
                 'imgname', 'thumbname', 'image_version')
-_ARTIST_RESULT = ('artist', 'name', 'trigger', 'count', 'url', 'score',
+_ARTIST_RESULT = ('artist', 'name', 'trigger', 'count', 'url',
                   'imgname', 'thumbname', 'image_version')
 
 
@@ -194,8 +185,6 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute('ALTER TABLE characters ADD COLUMN '
                      'image_version INTEGER NOT NULL DEFAULT 0')
     artist_cols = {r[1] for r in conn.execute('PRAGMA table_info(artists)')}
-    if 'score' not in artist_cols:
-        conn.execute('ALTER TABLE artists ADD COLUMN score REAL')
     if 'image_version' not in artist_cols:
         conn.execute('ALTER TABLE artists ADD COLUMN '
                      'image_version INTEGER NOT NULL DEFAULT 0')
@@ -338,9 +327,6 @@ def search_characters(conn, q='', sort='count', filters=None,
             params.append(facet)
             params.extend(chosen)
 
-    if filters.get('loras'):
-        where.append('character IN (SELECT character FROM loras)')
-
     wsql = (' WHERE ' + ' AND '.join(where)) if where else ''
     total = conn.execute(
         'SELECT COUNT(*) FROM characters' + wsql, params).fetchone()[0]
@@ -373,22 +359,6 @@ def search_artists(conn, q='', sort='count', filters=None,
         where.append(f'artist IN ({",".join("?" * len(chosen))})')
         params.extend(chosen)
 
-    score_sel = filters.get('score')
-    if score_sel:
-        ranges = [b for b in SCORE_BUCKETS if b[0] in score_sel]
-        if ranges:
-            where.append('(' + ' OR '.join(
-                '(score >= ? AND score < ?)' for _ in ranges) + ')')
-            for _, _, lo, hi in ranges:
-                params += [lo, hi]
-
-    cat_sel = filters.get('category')
-    if cat_sel:
-        where.append(
-            'artist IN (SELECT artist FROM artist_categories '
-            f'WHERE category IN ({",".join("?" * len(cat_sel))}))')
-        params.extend(cat_sel)
-
     wsql = (' WHERE ' + ' AND '.join(where)) if where else ''
     total = conn.execute(
         'SELECT COUNT(*) FROM artists' + wsql, params).fetchone()[0]
@@ -397,8 +367,6 @@ def search_artists(conn, q='', sort='count', filters=None,
         order, sort_params = SHUFFLE_ORDER, [_seed(seed)]
     elif sort == 'az':
         order, sort_params = 'name_lower', []
-    elif sort == 'score':
-        order, sort_params = 'score DESC, name_lower', []
     else:
         order, sort_params = 'count DESC, name_lower', []
     rows = conn.execute(
@@ -467,25 +435,6 @@ def character_facet_values(conn, name, q='', limit=30):
 
 
 def artist_facet_values(conn, name, q='', limit=30):
-    if name == 'score':
-        values = []
-        for value, label, lo, hi in SCORE_BUCKETS:
-            n = conn.execute(
-                'SELECT COUNT(*) FROM artists '
-                'WHERE score >= ? AND score < ?',
-                (lo, hi)).fetchone()[0]
-            values.append({'value': value, 'label': label, 'count': n})
-        return {'label': FACET_LABELS['score'],
-                'total': len(values), 'values': values}
-    if name == 'category':
-        rows = conn.execute(
-            'SELECT c.name, (SELECT COUNT(*) FROM artist_categories ac '
-            'WHERE ac.category = c.name) AS n '
-            'FROM categories c ORDER BY c.name').fetchall()
-        values = [{'value': r[0], 'label': r[0], 'count': r[1]}
-                  for r in rows]
-        return {'label': FACET_LABELS['category'],
-                'total': len(values), 'values': values}
     if name != 'artist':
         return None
     q = q.strip().lower()
@@ -534,41 +483,6 @@ def search_copyrights(conn, q='', sort='count', page=1, page_size=72,
     return total, rows
 
 
-# --- artist categories -------------------------------------------------
-def add_category(conn, name):
-    conn.execute('INSERT OR IGNORE INTO categories(name) VALUES (?)',
-                 (name,))
-
-
-def remove_category(conn, name):
-    conn.execute('DELETE FROM artist_categories WHERE category = ?',
-                 (name,))
-    conn.execute('DELETE FROM categories WHERE name = ?', (name,))
-
-
-def category_members(conn, name):
-    return [r[0] for r in conn.execute(
-        'SELECT artist FROM artist_categories WHERE category = ?',
-        (name,))]
-
-
-def toggle_category(conn, artist, category):
-    if conn.execute(
-            'SELECT 1 FROM artist_categories '
-            'WHERE artist = ? AND category = ?',
-            (artist, category)).fetchone():
-        conn.execute(
-            'DELETE FROM artist_categories '
-            'WHERE artist = ? AND category = ?', (artist, category))
-        return False
-    conn.execute('INSERT OR IGNORE INTO categories(name) VALUES (?)',
-                 (category,))
-    conn.execute(
-        'INSERT INTO artist_categories(artist, category) VALUES (?, ?)',
-        (artist, category))
-    return True
-
-
 # --- favourites --------------------------------------------------------
 # kind -> (table, primary-key column). Characters and artists keep
 # separate slug spaces, so a favourite is only unique as a (kind, slug)
@@ -580,11 +494,10 @@ FAV_TABLES = {
 
 # One row per favourited entry, drawn from whichever table owns it, in a
 # shape the gallery serializers already understand. Characters have no
-# `score`; artists have no tags/series -- hence the literal filler
 # columns so both halves of the UNION line up.
 _FAV_UNION = """
   SELECT 'characters' AS kind, character AS slug, name, name_lower,
-         trigger, count, url, NULL AS score, core_tags, copyright,
+         trigger, count, url, core_tags, copyright,
          copyright_name, image_version, search_blob,
          (SELECT f.created_at FROM favourites f
            WHERE f.kind = 'characters'
@@ -594,7 +507,7 @@ _FAV_UNION = """
          (SELECT slug FROM favourites WHERE kind = 'characters')
   UNION ALL
   SELECT 'artists' AS kind, artist AS slug, name, name_lower,
-         trigger, count, url, score, '' AS core_tags, '' AS copyright,
+         trigger, count, url, '' AS core_tags, '' AS copyright,
          '' AS copyright_name, image_version, search_blob,
          (SELECT f.created_at FROM favourites f
            WHERE f.kind = 'artists'
@@ -739,7 +652,7 @@ def list_favourites(conn, kind=None):
     return conn.execute(sql, params).fetchall()
 
 
-# --- meta + LoRAs ------------------------------------------------------
+# --- meta ------------------------------------------------------
 def get_meta(conn, key, default=None):
     row = conn.execute('SELECT value FROM meta WHERE key = ?',
                        (key,)).fetchone()
@@ -751,46 +664,6 @@ def set_meta(conn, key, value):
         'INSERT INTO meta(key, value) VALUES(?, ?) '
         'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
         (key, str(value)))
-
-
-def store_loras(conn, rows):
-    conn.executemany(
-        'INSERT OR REPLACE INTO '
-        'loras(character, model_id, name, url, thumb, published) '
-        'VALUES (?, ?, ?, ?, ?, ?)', rows)
-
-
-def loras_for(conn, slugs):
-    slugs = list(slugs)
-    if not slugs:
-        return {}
-    out = {}
-    qs = ','.join('?' * len(slugs))
-    for r in conn.execute(
-            'SELECT character, name, url, thumb FROM loras '
-            f'WHERE character IN ({qs}) ORDER BY published DESC, name',
-            slugs):
-        out.setdefault(r['character'], []).append(
-            {'name': r['name'], 'url': r['url'], 'thumb': r['thumb']})
-    return out
-
-
-# --- contact messages --------------------------------------------------
-def add_message(conn, reason, message, ip, user_agent):
-    conn.execute(
-        'INSERT INTO messages(created_at, reason, message, ip, user_agent) '
-        "VALUES(strftime('%Y-%m-%d %H:%M:%S', 'now'), ?, ?, ?, ?)",
-        (reason, message, ip, user_agent))
-
-
-def list_messages(conn):
-    return conn.execute(
-        'SELECT id, created_at, reason, message, ip, user_agent '
-        'FROM messages ORDER BY id DESC').fetchall()
-
-
-def delete_message(conn, msg_id):
-    conn.execute('DELETE FROM messages WHERE id = ?', (msg_id,))
 
 
 # --- pipeline helpers (version bumps + lookups) ------------------------
@@ -825,13 +698,3 @@ def bump_copyright_version(conn, filename: str,
         (filename, v))
     return v
 
-
-def set_artist_score(conn, slug: str, score: float) -> None:
-    conn.execute('UPDATE artists SET score = ? WHERE artist = ?',
-                 (score, slug))
-
-
-def score_missing(conn, slug: str) -> bool:
-    row = conn.execute(
-        'SELECT score FROM artists WHERE artist = ?', (slug,)).fetchone()
-    return row is None or row[0] is None

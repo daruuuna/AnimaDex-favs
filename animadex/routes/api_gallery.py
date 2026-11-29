@@ -87,8 +87,6 @@ def api_search(mode):
     except ValueError:
         page = 1
     filters = {f: set(args.getlist(f)) for f in plumb['facets']}
-    if args.get('loras'):
-        filters['loras'] = True
     if mode == 'favourites':
         # Which datasets to show. `kind` absent means "both"; present but
         # empty means the user unticked both boxes, which means "nothing".
@@ -104,10 +102,6 @@ def api_search(mode):
         seed=args.get('seed'),
     )
     results = [plumb['serialize'](r) for r in rows]
-    if mode == 'characters' and results:
-        loras = db.loras_for(g.db, [r['slug'] for r in results])
-        for r in results:
-            r['loras'] = loras.get(r['slug'], [])
     resp = jsonify(
         total=total,
         page=page,

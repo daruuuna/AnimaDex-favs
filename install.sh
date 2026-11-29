@@ -3,23 +3,20 @@
 #
 # Usage:
 #   ./install.sh                    Core install.
-#   ./install.sh --with-scoring     Also install the artist-scorer deps.
-#   ./install.sh --with-generation  Also install ComfyUI client deps.
-#   ./install.sh --all              Both extras.
+#   ./install.sh --with-generation  Also install the ComfyUI client deps.
+#   ./install.sh --all              Same as --with-generation.
 
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
-WITH_SCORING=0
 WITH_GENERATION=0
 for arg in "$@"; do
     case "$arg" in
-        --with-scoring)   WITH_SCORING=1 ;;
         --with-generation) WITH_GENERATION=1 ;;
-        --all)            WITH_SCORING=1; WITH_GENERATION=1 ;;
+        --all)            WITH_GENERATION=1 ;;
         -h|--help)
-            sed -n '2,8p' "$0"; exit 0 ;;
+            sed -n '2,7p' "$0"; exit 0 ;;
         *) echo "Unknown arg: $arg" >&2; exit 2 ;;
     esac
 done
@@ -48,9 +45,6 @@ fi
 # --- 3. deps ---
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-if [ "$WITH_SCORING" = "1" ]; then
-    python -m pip install -r requirements-scoring.txt
-fi
 if [ "$WITH_GENERATION" = "1" ]; then
     python -m pip install -r requirements-generation.txt
 fi
@@ -61,8 +55,8 @@ if [ ! -f config.toml ]; then
     cp config.toml.example config.toml
     echo ""
     echo "==> Created config.toml from the example. Open it and set at least:"
-    echo "      [server].secret_key  (run: python -m animadex genkey)"
-    echo "      [admin].password     (only if you want the admin inbox)"
+    echo "      [paths].data_dir     (where the SQLite DB and images live)"
+    echo "      [server].host        (0.0.0.0 to reach it from other devices)"
     echo ""
 fi
 

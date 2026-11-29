@@ -33,11 +33,9 @@ zero external dependencies for the core feature set.
 Built around three datasets:
 
 - **Characters** -- one entry per character with faceted filters
-  (copyright, hair colour, hair length, eye colour, gender), text
-  search, and optional CivitAI LoRA links.
-- **Artists** -- one entry per artist with optional quality scoring
-  (Muinez/artwork-scorer ConvNeXt model) and hand-curated category
-  filters.
+  (copyright, hair colour, hair length, eye colour, gender) and text
+  search.
+- **Artists** -- one entry per artist, searchable by name.
 - **Copyrights** -- a browse view derived from the characters dataset,
   with 2x2 collage thumbnails per series.
 
@@ -92,9 +90,6 @@ the site uses the Danbooru CSVs from the
 One unified file: `config.toml`. The installer creates it from
 `config.toml.example`; edit it to set:
 
-- `[server].secret_key` -- required for sessions. Run
-  `python -m animadex genkey` to get a fresh hex value.
-- `[admin].password` -- only if you want the contact-form admin inbox.
 - `[paths].data_dir` -- where the SQLite DB and image folders live.
   Defaults to `../animadex-data` so user data stays out of git.
 - `[cache].*` -- HTTP `max-age` per route group. Defaults are 0
@@ -157,8 +152,7 @@ row-by-row. For each row it:
    is set and the file is missing. Otherwise the orchestrator notes the
    path and moves on, so you can drop your own renders in by hand.
 3. Builds the WebP thumbnail if missing or stale.
-4. Scores the artist (artists only, if `features.scoring_enabled`).
-5. Stamps `image_version` so the web app cache-busts URLs that change.
+4. Stamps `image_version` so the web app cache-busts URLs that change.
 
 Each step is idempotent. Re-running on a row that's already fully
 processed does no work; delete a thumbnail and re-run to rebuild just
@@ -179,16 +173,19 @@ python -m animadex pipeline data/characters.csv --mode characters \
 
 See `docs/pipeline.md` for plugging in your own image generator.
 
-## Optional features
+## Optional: image generation
 
-Each ships disabled. Flip the matching `[features]` switch in
-`config.toml` and install the right requirements file:
+AnimaDex renders nothing by itself -- it serves the images you put in
+its data folder. If you want the pipeline to (re)generate them, install
+the ComfyUI client deps and point `[generation].workflow_file` at your
+own workflow JSON:
 
-| Feature | Extra deps | Notes |
-| ------- | ---------- | ----- |
-| Artist scoring | `pip install -r requirements-scoring.txt` | Downloads the artwork-scorer model on first use (~350 MB). |
-| Image generation | `pip install -r requirements-generation.txt` | Needs a running ComfyUI server + your own workflow JSON. |
-| CivitAI LoRA sync | (none) | API key in `[civitai].api_key` raises the rate limit. |
+```bash
+pip install -r requirements-generation.txt
+```
+
+Without it the pipeline still ingests rows and builds thumbnails, and
+simply tells you which image files it expects. See `docs/pipeline.md`.
 
 ## Architecture
 
@@ -201,21 +198,17 @@ animadex/                Python package
   images.py              URL builders, ?v= cache-busting
   ratelimit.py           Per-IP sliding-window limiter
   gzip_mw.py             Response compression
-  auth.py / captcha.py   Admin session + contact captcha
+  favourite_import.py    Reading an exported favourites list
   routes/                One module per blueprint
     api_gallery.py       /api/<mode>/{facets,facet,search}
     api_images.py        /thumb /img
     pages.py             /  /c/<slug>
     sitemap.py           /sitemap.xml
-    contact.py           /api/contact*
     favourites.py        /api/favourites*  (personal hearted list)
-    admin.py             /admin/*
   pipeline/              Data ingestion + image work
     orchestrator.py      Per-row driver
     ingest.py            CSV -> SQLite upsert
     thumbnails.py        WebP builds + copyright collages
-    scoring.py           artwork-scorer (optional)
-    loras.py             CivitAI sync
     generation.py        Shell out to scripts/generate_dataset.py
   templates/  static/
 

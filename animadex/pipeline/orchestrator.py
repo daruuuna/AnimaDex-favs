@@ -4,8 +4,7 @@ For each CSV row this runs, in order:
     1. ingest         -- upsert the row into SQLite
     2. generation     -- render the full image via ComfyUI (if enabled)
     3. thumbnail      -- build the WebP thumb if missing or stale
-    4. scoring        -- artwork-scorer (artists only, if enabled)
-    5. version bump   -- stamp characters/artists.image_version so the
+    4. version bump   -- stamp characters/artists.image_version so the
                          worker / web app emits a fresh ?v= URL
 
 Every step is idempotent. Re-running on a row that's already fully
@@ -133,33 +132,7 @@ def process_row(conn, cfg: Config, csv_row: dict, mode: str,
     else:
         steps.append(StepResult('thumbnail', False, 'no full image'))
 
-    # --- 4. scoring (artists only, optional) ----
-    if mode == 'artists':
-        if not cfg.features.scoring_enabled:
-            pass  # silent skip; documented in config.toml.example
-        elif not full_ok:
-            steps.append(StepResult('score', False, 'no full image'))
-        elif dry_run:
-            steps.append(StepResult('score', False,
-                                     'would score if missing'))
-        else:
-            try:
-                if db.score_missing(conn, slug):
-                    from . import scoring
-                    value = scoring.score_one(conn, cfg, slug, imgname)
-                    if value is None:
-                        steps.append(StepResult('score', False,
-                                                 'no image'))
-                    else:
-                        steps.append(StepResult(
-                            'score', True, f'score={value:.3f}'))
-                else:
-                    steps.append(StepResult('score', False,
-                                             'already scored'))
-            except RuntimeError as e:
-                steps.append(StepResult('score', False, f'FAILED: {e}'))
-
-    # --- 5. version stamp ----
+    # --- 4. version stamp ----
     if version_bumped and not dry_run:
         v = int(time.time())
         if mode == 'characters':
@@ -187,8 +160,7 @@ def run_csv(cfg: Config, csv_path: str | Path, mode: str, *,
 
     print(f'Pipeline: {csv_path} mode={mode} '
           f'{"(dry-run) " if dry_run else ""}'
-          f'generation={"on" if generation.is_enabled(cfg) else "off"} '
-          f'scoring={"on" if cfg.features.scoring_enabled else "off"}',
+          f'generation={"on" if generation.is_enabled(cfg) else "off"}',
           flush=True)
 
     conn = db.connect_rw(cfg.paths.database)

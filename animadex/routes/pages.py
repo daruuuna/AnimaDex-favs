@@ -91,10 +91,8 @@ def _set_cache(resp, kind: str):
 @pages.route('/')
 def index():
     # Bare "/" -> marketing landing; any query string -> gallery shell.
-    cfg = current_app.config['ANIMADEX']
     if request.args:
-        resp = current_app.make_response(
-            render_template('index.html', dev=cfg.features_dev))
+        resp = current_app.make_response(render_template('index.html'))
         return _set_cache(resp, 'landing')
     conn = g.db
     chars, artists = _landing_counts(conn)
@@ -125,7 +123,6 @@ def character_page(slug):
         abort(404)
     tags = [t.strip() for t in (row['core_tags'] or '').split(',')
             if t.strip()][:TAG_LIMIT]
-    loras = db.loras_for(g.db, [slug]).get(slug, [])
     v = row['image_version']
     site_origin = current_app.config['ANIMADEX'].server_origin
     resp = current_app.make_response(render_template(
@@ -134,7 +131,6 @@ def character_page(slug):
         tags=tags,
         tag_count=len(tags),
         tags_preview=', '.join(tags[:TAGS_PREVIEW_N]),
-        loras=loras,
         thumb_url=thumb_url('characters', slug, v),
         img_url=img_url('characters', slug, v),
         count_fmt=f"{int(row['count'] or 0):,}",
