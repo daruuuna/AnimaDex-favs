@@ -1,8 +1,7 @@
 # Sample data
 
-A tiny seed bundle so AnimaDex boots into a populated gallery on first
-run: 20 characters across diverse copyrights, 10 placeholder artists,
-and 13 copyright collage thumbnails.
+A tiny seed bundle of images alongside a pair of fully populated csv
+files, one for characters and one for artists.
 
 Only **thumbnails** ship here. The full-resolution PNGs are not
 included (they would balloon the repo); the gallery's "View full"
