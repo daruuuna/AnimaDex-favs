@@ -134,13 +134,57 @@ SELECT kind, slug, created_at FROM favourites ORDER BY created_at DESC;
 .venv/bin/python -m animadex import-favourites ~/favs.csv --replace
 ```
 
+The sidebar adds three filters computed from your favourites rather than
+the whole catalogue: **Series**, **Rating**, and **Collection** (which
+includes an *Uncategorised* option for finding favourites you have not
+filed yet).
+
 What is deliberately *not* here: the hosted site's "likes" (a 👍/👎 crowd
-vote on whether a render resembles its subject), its site-wide
-"times favourited" counter, and Collections. All three are per-account
-data, and a single-user install has nobody to compare with.
+vote on whether a render resembles its subject) and its site-wide
+"times favourited" counter. Both are crowd data, and a single-user
+install has nobody to compare with.
 
 See **[docs/favourites.md](docs/favourites.md)** for the schema, the API
 and how the import decides what to keep.
+
+## Collections
+
+Your own folders, for organising characters and artists however you
+actually think about them. Open it from **▤ Collections** in the top bar.
+
+Folders nest, like directories — `Blue Archive › Millenium › Seminar` — and
+a card filed in a folder counts as being in every folder above it. A
+folder can hold characters and artists together, and one entry can sit in
+any number of folders.
+
+Filing does not require a favourite. A collection is just as good as an
+exclusion list — "artists to skip," for instance — and the
+**Uncategorised** view is the queue of everything still needing sorting.
+
+- **▤ Collections** on a tile opens a picker with the tree; tick to file.
+- **Select multiple** ticks tiles so a whole batch can be filed at once.
+- **▤ n** on any tile, anywhere, counts the folders it is in; hover for
+  the paths.
+- Deleting a folder flattens it: contents move up, nothing is discarded.
+
+## Ratings
+
+Every character and artist card carries **0–5 stars in half-star steps**,
+plus a distinct unrated default. Click a star to set it; click the value
+already showing to clear it. Unrated cards sort last, behind zero stars.
+
+Together with collections, this is what lets you triage cards you never
+hearted.
+
+```sql
+-- all created automatically on the next start; nothing to migrate
+SELECT kind, slug, value FROM ratings;               -- 9 means 4.5 stars
+SELECT name, parent_id FROM collections;
+SELECT collection_id, kind, slug FROM collection_members;
+```
+
+See **[docs/collections.md](docs/collections.md)** for the tree rules,
+the API, and how the CSV backup round-trips all of it.
 
 ## Pipeline
 
@@ -205,6 +249,8 @@ animadex/                Python package
     pages.py             /  /c/<slug>
     sitemap.py           /sitemap.xml
     favourites.py        /api/favourites*  (personal hearted list)
+    ratings.py           /api/ratings*     (personal star ratings)
+    collections.py       /api/collections* (personal folder tree)
   pipeline/              Data ingestion + image work
     orchestrator.py      Per-row driver
     ingest.py            CSV -> SQLite upsert
@@ -217,7 +263,7 @@ scripts/                 Standalone scripts (not on the Python path)
   clean_explicit_tags.py CSV tag-pruning helper
 
 samples/                 Tiny seed CSVs + thumbnails (committed)
-docs/                    Configuration, favourites + pipeline references
+docs/                    Configuration, favourites, collections, pipeline
 ```
 
 The Python package is self-contained. Image folders, the SQLite DB,

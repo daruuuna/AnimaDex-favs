@@ -68,8 +68,10 @@ The hosted site at animadex.net shows both. They are not the same thing:
 | **Likes** (👍/👎) | A crowd vote on whether the AI render actually resembles the character | Yes |
 | **Collections** (📁) | User-made folders | Yes |
 
-AnimaDex implements only the first. The other three are per-account
-data, and a self-hosted single-user install has nobody to compare with.
+AnimaDex implements Favourites, and also has its own Collections and a
+star rating — see **[docs/collections.md](collections.md)**. What it does
+not implement are the two crowd figures, *Times favourited* and *Likes*:
+a single-user install has nobody to aggregate.
 
 ## Storage
 
@@ -144,7 +146,14 @@ unrecognised names, so it doubles as a check on a hand-edited file.
 | `GET /api/favourites/export?format=csv\|txt` | Backup download |
 | `POST /api/favourites/import` | `multipart/form-data` upload → counts |
 | `GET /api/favourites/search` | The list as a gallery page (search, sort, `kind`, paging) |
-| `GET /api/favourites/facets` | `{"total": n, "facets": {}}` — no facets by design |
+| `GET /api/favourites/facets` | `{"total": n, "facets": {copyright, rating, collection}}` |
+
+The three facet groups are **synthesised**, not columns of one table:
+*Series* and *Rating* are counted over your favourites only, and
+*Collection* lists the folders holding at least one favourite plus an
+*Uncategorised* catch-all. Filtering by a folder reaches its sub-folders
+too, and `collection=` with no value means "in no folder at all" — the
+same empty-string convention `kind=` already uses.
 
 `kind` must be `characters` or `artists`, and the slug has to exist in
 that dataset, so a stale or hand-crafted request cannot accumulate junk

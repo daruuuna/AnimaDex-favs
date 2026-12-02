@@ -23,8 +23,16 @@ const MODES = {
   },
   favourites: {
     noun: 'favourite',
-    facets: [],                         // your own list -- nothing to filter
+    // Not real columns -- the API synthesises these three from the
+    // favourited set so the sidebar can come back on this page.
+    facets: ['copyright', 'rating', 'collection'],
     placeholder: n => `Search your ${n} favourites…`,
+    countLabel: 'Image Count',
+  },
+  collections: {
+    noun: 'filed card',
+    facets: ['col'],                    // the folder being viewed
+    placeholder: n => `Search your ${n} filed cards…`,
     countLabel: 'Image Count',
   },
 };
@@ -51,6 +59,9 @@ const state = {
   // favourites: which datasets to show. Both by default; empty means the
   // user unticked both, which really does mean "show nothing".
   favKinds: new Set(['characters', 'artists']),
+  // multi-select: cards ticked for a bulk action such as filing
+  selecting: false,
+  selected: {},             // kind -> Set of slugs
 };
 
 const $ = s => document.querySelector(s);
@@ -174,6 +185,408 @@ function favBtnHTML(on){
       <path d="${HEART_PATH}"></path></svg></button>`;
 }
 
+/* ---- star rating -------------------------------------------------- */
+// Eleven states (0 .. 5 in half steps) plus "never rated". The visual
+// is two stacked rows of glyphs with the coloured one clipped to a
+// width, which avoids depending on a half-star character that every
+// font draws differently. The ten hit areas sit on top.
+const STAR_ZONES = 10;
+
+function starLabel(v){
+  if (v === null) return 'Not rated';
+  return (v === 0 ? '0' : String(v)) + ' star' + (v === 1 ? '' : 's');
+}
+
+function starsHTML(rating){
+  const v = (typeof rating === 'number' && isFinite(rating))
+    ? Math.max(0, Math.min(10, Math.round(rating * 2))) : null;
+  const zones = [];
+  for (let i = 1; i <= STAR_ZONES; i++){
+    const s = i / 2;
+    zones.push(`<button type="button" class="ts-z" data-stars="${s}"
+        aria-label="Rate ${starLabel(s)}" title="${starLabel(s)}"></button>`);
+  }
+  return `<div class="tile-stars${v === null ? '' : ' rated'}"
+      role="group" aria-label="Rating: ${starLabel(v)}"
+      style="--pct:${v === null ? 0 : (v / STAR_ZONES) * 100}%">
+    <span class="ts-row" aria-hidden="true">
+      <span class="ts-bg">★★★★★</span
+      ><span class="ts-fg">★★★★★</span></span>
+    <span class="ts-zones">${zones.join('')}</span>
+  </div>`;
+}
+
+function tileRating(tile){
+  const v = tile.dataset.rating;
+  if (v === undefined || v === '') return null;
+  const n = parseFloat(v);
+  return isFinite(n) ? n : null;
+}
+
+/* Repaint one tile's stars without re-rendering the gallery. */
+function paintStarsTile(tile, stars){
+  tile.dataset.rating = (stars === null || stars === undefined) ? '' : stars;
+  const el = tile.querySelector('.tile-stars');
+  if (el) el.outerHTML = starsHTML(stars);
+}
+
+async function setRating(tile, stars){
+  const kind = tile.dataset.kind || 'characters';
+  const slug = tile.dataset.slug;
+  if (!favs[kind]){
+    toast('Ratings are only available for characters and artists');
+    return;
+  }
+  const prev = tileRating(tile);
+  // Clicking the value already showing clears it -- the only way back
+  // to "never rated" without a second control competing for tile space.
+  const next = (prev !== null && prev === stars) ? null : stars;
+
+  paintStarsTile(tile, next);              // optimistic
+  try {
+    const res = await fetch('/api/ratings/set', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, slug, stars: next }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok)
+      throw new Error(data.error || ('HTTP ' + res.status));
+    paintStarsTile(tile, data.stars);
+    toast(data.stars === null ? 'Rating cleared'
+                              : '★ ' + starLabel(data.stars));
+  } catch (err){
+    paintStarsTile(tile, prev);
+    toast('Could not save rating — ' + err.message);
+  }
+}
+
+/* ===== collections =============================================== */
+
+async function apiJSON(url, opts){
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false)
+    throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+const postJSON = (url, body, method = 'POST') =>
+  apiJSON(url, { method, headers: { 'Content-Type': 'application/json' },
+                 body: JSON.stringify(body || {}) });
+
+// What the open picker applies to: one card, or the whole selection.
+let colTargets = [];
+
+function pickerTargets(){
+  if (state.selecting){
+    const out = [];
+    for (const [kind, slugs] of Object.entries(state.selected))
+      for (const slug of slugs) out.push({ kind, slug });
+    return out;
+  }
+  return colTargets;
+}
+
+/* ---- multi-select -------------------------------------------------- */
+function selectedCount(){
+  return Object.values(state.selected).reduce((n, s) => n + s.size, 0);
+}
+
+function updateBulkBar(){
+  const bar = $('#bulkbar');
+  if (!bar) return;
+  bar.hidden = !(state.selecting && selectedCount() > 0);
+  const n = $('#bulk-count');
+  if (n) n.textContent = `${selectedCount()} selected`;
+  const btn = $('#select-toggle');
+  if (btn){
+    btn.setAttribute('aria-pressed', state.selecting ? 'true' : 'false');
+    btn.classList.toggle('on', state.selecting);
+    btn.querySelector('.sel-label').textContent =
+      state.selecting ? 'Done selecting' : 'Select multiple';
+  }
+  gallery.classList.toggle('selecting', state.selecting);
+}
+
+function setSelectMode(on){
+  state.selecting = on;
+  if (!on) state.selected = {};
+  gallery.querySelectorAll('.tile.selected').forEach(t =>
+    t.classList.remove('selected'));
+  updateBulkBar();
+}
+
+function toggleTileSelection(tile){
+  const kind = tile.dataset.kind;
+  const slug = tile.dataset.slug;
+  if (!kind || !slug) return;
+  const set = state.selected[kind] || (state.selected[kind] = new Set());
+  const on = !set.has(slug);
+  on ? set.add(slug) : set.delete(slug);
+  tile.classList.toggle('selected', on);
+  updateBulkBar();
+}
+
+/* ---- the picker --------------------------------------------------- */
+async function openCollections(targets){
+  colTargets = targets || [];
+  // No targets means the picker is opened purely to maintain folders,
+  // which is how the Collections page reaches the same controls.
+  const manage = colTargets.length === 0 && !state.selecting;
+  if (!manage && !pickerTargets().length){ toast('Nothing selected'); return; }
+  const box = $('#colpicker');
+  box.hidden = false;
+  box.classList.toggle('manage', manage);
+  $('#colpicker-sub').textContent = manage
+    ? 'Create, rename or delete folders.'
+    : colTargets.length === 1
+      ? `Filing “${colTargets[0].name}”`
+      : `Filing ${colTargets.length} selected cards`;
+  await refreshPicker();
+}
+
+async function refreshPicker(){
+  // Ask the server which folders already hold the card(s) we are filing.
+  // Mixed-kind selections are skipped: one kind per request, and a
+  // half-true tick would be worse than none.
+  const byKind = {};
+  for (const t of colTargets)
+    (byKind[t.kind] = byKind[t.kind] || []).push(t.slug);
+  const kinds = Object.keys(byKind);
+  let qs = '';
+  if (kinds.length === 1){
+    qs = '?kind=' + encodeURIComponent(kinds[0])
+       + byKind[kinds[0]].map(s =>
+           '&slug=' + encodeURIComponent(s)).join('');
+  }
+  let data;
+  try {
+    data = await apiJSON('/api/collections' + qs);
+  } catch (err){
+    $('#colpicker-tree').innerHTML =
+      `<p class="colpicker-err">Could not load collections — ${esc(err.message)}</p>`;
+    return;
+  }
+  renderPickerTree(data.tree || [], data.counts || {});
+}
+
+function colRowHTML(node, depth, counts){
+  const kids = node.children || [];
+  const n = counts[String(node.id)] || 0;
+  const actions =
+    `<span class="cp-acts">`
+    + `<button type="button" class="cp-act" data-cpadd="${node.id}"`
+    +   ` title="Create a collection inside this one">＋</button>`
+    + `<button type="button" class="cp-act" data-cpren="${node.id}"`
+    +   ` title="Rename">✎</button>`
+    + `<button type="button" class="cp-act cp-del" data-cpdel="${node.id}"`
+    +   ` title="Delete (contents move up)">✕</button>`
+    + `</span>`;
+  return `<li class="cp-node${node.member ? ' member' : ''}"`
+    + ` data-id="${node.id}" role="treeitem">`
+    + `<label class="cp-row">`
+    +   `<input type="checkbox" class="cp-check" data-cpid="${node.id}"`
+    +     (node.member ? ' checked' : '') + `>`
+    +   `<span class="cp-name">${esc(node.name)}</span>`
+    +   `<span class="cp-n" title="${n} filed directly here">${n || ''}</span>`
+    +   actions
+    + `</label>`
+    + (kids.length ? `<ul class="cp-kids" role="group">`
+        + kids.map(k => colRowHTML(k, depth + 1, counts)).join('') + `</ul>`
+        : '')
+    + `</li>`;
+}
+
+function renderPickerTree(nodes, counts){
+  const el = $('#colpicker-tree');
+  if (!nodes.length){
+    el.innerHTML = `<p class="colpicker-empty">No collections yet. Name one `
+      + `below to create your first folder.</p>`;
+    return;
+  }
+  el.innerHTML = `<ul class="cp-root" role="tree">`
+    + nodes.map(n => colRowHTML(n, 0, counts)).join('') + `</ul>`;
+}
+
+/* Apply one collection to every card the picker is working on. */
+async function applyMembership(cid, on){
+  const targets = pickerTargets();
+  if (!targets.length) return;
+  // Group by dataset: the API takes one kind per call.
+  const byKind = {};
+  for (const t of targets)
+    (byKind[t.kind] = byKind[t.kind] || []).push(t.slug);
+  const total = targets.length;
+  try {
+    for (const [kind, slugs] of Object.entries(byKind))
+      await postJSON(`/api/collections/${cid}/members`,
+                     { kind, slugs }, on ? 'POST' : 'DELETE');
+    toast(on ? `Filed ${total} card(s) into this collection`
+             : `Removed ${total} card(s) from this collection`);
+  } catch (err){
+    toast('Could not update collection — ' + err.message);
+  }
+  await refreshCollectionsUI();
+}
+
+/* Where the name box will create its collection: null means the top
+   level. Set by the per-folder "+" so nesting needs no extra dialog. */
+let pendingParent = null;
+
+function setPendingParent(id, name){
+  pendingParent = id;
+  const input = $('#colpicker-newname');
+  input.placeholder = id == null
+    ? 'New collection name…'
+    : `New collection inside “${name}”…`;
+  input.focus();
+}
+
+async function createCollection(name, parentId){
+  const targets = pickerTargets();
+  const one = targets.length === 1 ? targets[0] : null;
+  const body = { name };
+  if (parentId) body.parent_id = parentId;
+  if (one){ body.kind = one.kind; body.slugs = [one.slug]; }
+  else if (targets.length){
+    // bulk: create the folder, then file each dataset into it
+    try {
+      const d = await postJSON('/api/collections', body);
+      const byKind = {};
+      for (const t of targets)
+        (byKind[t.kind] = byKind[t.kind] || []).push(t.slug);
+      for (const [kind, slugs] of Object.entries(byKind))
+        await postJSON(`/api/collections/${d.id}/members`, { kind, slugs });
+      toast(`Created “${name}” with ${targets.length} card(s)`);
+      await refreshCollectionsUI();
+    } catch (err){
+      toast('Could not create collection — ' + err.message);
+    }
+    return;
+  }
+  try {
+    await postJSON('/api/collections', body);
+    toast(`Created “${name}”`);
+    await refreshCollectionsUI();
+  } catch (err){
+    toast('Could not create collection — ' + err.message);
+  }
+}
+
+/* A folder row lives in the picker or in the sidebar; find either. */
+function collNameOf(cid){
+  const el = document.querySelector(`#colpicker-tree .cp-node[data-id="${cid}"]`)
+          || document.querySelector(`#facets .cs-row[data-id="${cid}"]`);
+  if (!el) return '';
+  const label = el.querySelector('.cp-name') || el.querySelector('.cs-name');
+  return label ? label.textContent : '';
+}
+
+async function deleteCollection(cid){
+  const name = collNameOf(cid) || 'it';
+  if (!window.confirm(`Delete the collection “${name}”? Sub-collections and `
+    + `entries move up a level; the cards themselves are untouched.`))
+    return;
+  try {
+    const d = await apiJSON(`/api/collections/${cid}`, { method: 'DELETE' });
+    toast(`Deleted “${name}”` +
+      (d.promoted || d.members_moved
+        ? ` — moved up ${d.promoted} folder(s), ${d.members_moved} entr(y/ies)`
+        : ''));
+    await refreshCollectionsUI();
+  } catch (err){
+    toast('Could not delete — ' + err.message);
+  }
+}
+
+async function renameCollection(cid){
+  const name = window.prompt('Rename collection', collNameOf(cid));
+  if (name === null) return;
+  try {
+    await postJSON(`/api/collections/${cid}`, { name }, 'PATCH');
+    await refreshCollectionsUI();
+  } catch (err){
+    toast('Could not rename — ' + err.message);
+  }
+}
+
+function closeCollections(){
+  $('#colpicker').hidden = true;
+  colTargets = [];
+}
+
+/* ---- the Collections page ----------------------------------------- */
+const COLL_ALL = '__all';
+
+function syncCollBtn(){
+  const btn = $('#coll-btn');
+  if (!btn) return;
+  const on = state.mode === 'collections';
+  btn.classList.toggle('on', on);
+  btn.setAttribute('aria-current', on ? 'page' : 'false');
+}
+
+async function loadCollCount(){
+  try {
+    const d = await apiJSON('/api/collections');
+    const el = $('#coll-count');
+    if (el){
+      el.textContent = (d.filed || 0).toLocaleString();
+      el.hidden = !d.filed;
+    }
+  } catch {/* the pill simply shows no number */}
+}
+
+/* The sidebar doubles as folder navigation here. Rather than a second
+   mechanism, the rows carry the very same data-cpadd / ren / del hooks
+   the picker uses, so one set of handlers serves both. */
+async function renderCollectionSidebar(){
+  let data;
+  try {
+    data = await apiJSON('/api/collections');
+  } catch {
+    facetsEl.innerHTML =
+      '<div class="fgroup"><div class="fempty">could not load</div></div>';
+    return;
+  }
+  const cur = [...(state.filters.col || [])][0] || COLL_ALL;
+  const row = (id, label, n, depth) => {
+    const active = (id === null ? COLL_ALL : String(id)) === cur;
+    const acts = id === null ? '' :
+      `<span class="cp-acts">`
+      + `<button type="button" class="cp-act" data-cpadd="${id}"`
+      +   ` title="New collection inside this one">＋</button>`
+      + `<button type="button" class="cp-act" data-cpren="${id}"`
+      +   ` title="Rename">✎</button>`
+      + `<button type="button" class="cp-act cp-del" data-cpdel="${id}"`
+      +   ` title="Delete (contents move up)">✕</button></span>`;
+    return `<div class="cs-row${active ? ' on' : ''}" data-id="${id === null ? '' : id}"
+              style="padding-left:${7 + depth * 15}px">
+        <button type="button" class="cs-name"
+                data-colid="${id === null ? COLL_ALL : id}">${esc(label)}</button>
+        <span class="cs-n">${n ? n.toLocaleString() : ''}</span>${acts}</div>`;
+  };
+  let html = row(null, 'All filed cards', data.filed || 0, 0)
+           + row('', 'Uncategorised', data.uncategorised || 0, 0);
+  const walk = (nodes, depth) => (nodes || []).forEach(n => {
+    html += row(n.id, n.name, data.counts[String(n.id)] || 0, depth);
+    walk(n.children, depth + 1);
+  });
+  walk(data.tree || [], 1);
+  facetsEl.innerHTML = html
+    + `<button type="button" class="cs-manage" id="cs-manage">`
+    + `Manage collections…</button>`;
+}
+
+/* Keep whichever collection views are on screen in step. */
+async function refreshCollectionsUI(){
+  if (!$('#colpicker').hidden) await refreshPicker();
+  if (state.mode === 'collections'){
+    await renderCollectionSidebar();
+    runSearch(state.page);
+  }
+  await loadCollCount();
+}
+
 async function loadFavourites(){
   try {
     const d = await (await fetch('/api/favourites')).json();
@@ -283,6 +696,8 @@ function tileHTML(c){
             onerror="this.remove()">` : '';
 
   const buttons = [];
+  buttons.push(`<button type="button" class="actbtn collectbtn">
+      <span class="ic">▤</span> Collections</button>`);
   if (c.has_image)
     buttons.push(`<button class="actbtn previewbtn">
       <span class="ic">⛶</span> Full image</button>`);
@@ -334,22 +749,37 @@ function tileHTML(c){
          title="${esc(c.copyright_name)}">${esc(c.copyright_name)}</a>`;
   }
 
-  // On the favourites page characters and artists share a grid, so each
-  // tile says which it is.
-  const kindBadge = mode === 'favourites'
+  // On the favourites and collections pages characters and artists
+  // share a grid, so each tile says which it is.
+  const mixed = mode === 'favourites' || mode === 'collections';
+  const kindBadge = mixed
     ? `<div class="badge badge-kind">${kind === 'artists'
         ? 'Artist' : 'Character'}</div>`
     : '';
+
+  // Folders this card belongs to. The badge shows how many places it
+  // was put; hovering reveals the full paths. Only the folders it is
+  // filed in directly are listed -- a path already names its ancestors.
+  const colls = c.collections || [];
+  const collBadge = colls.length
+    ? `<div class="badge badge-coll" tabindex="0">
+         <i>▤</i> ${colls.length}
+         <div class="coll-pop"><ul>${
+           colls.map(p => `<li>${esc(p)}</li>`).join('')}</ul></div>
+       </div>`
+    : '';
   return `<article class="tile" data-slug="${esc(c.slug)}"
-                   data-kind="${esc(kind)}"
+                   data-kind="${esc(kind)}" data-name="${esc(c.name)}"
+                   data-rating="${c.rating == null ? '' : c.rating}"
                    data-img-url="${esc(c.img_url || '')}">
     <div class="thumb">
       ${ph}${shot}
       <div class="tbadges">
-        ${kindBadge}<div class="badge"><i>▲</i> ${fmt(c.count)}</div>
+        ${kindBadge}${collBadge}<div class="badge"><i>▲</i> ${fmt(c.count)}</div>
       </div>
       <div class="overlay">${overlay}</div>
       ${favBtnHTML(favs[kind] && favs[kind].has(c.slug))}
+      ${starsHTML(c.rating)}
     </div>
     <div class="meta">${meta}</div>
   </article>`;
@@ -408,9 +838,14 @@ function syncSortControls(){
     state.sort = 'count';
   if (state.mode === 'favourites' && state.sort === 'count')
     state.sort = 'recent';
+  // Copyrights are a derived browse view with no rating of their own.
+  if (state.sort === 'rating' && state.mode === 'copyrights')
+    state.sort = 'count';
   const sortEl = $('#sort');
   sortEl.querySelector('[data-sort="recent"]').hidden =
     state.mode !== 'favourites';
+  sortEl.querySelector('[data-sort="rating"]').hidden =
+    state.mode === 'copyrights';
   sortEl.querySelectorAll('button').forEach(b =>
     b.classList.toggle('on', b.dataset.sort === state.sort));
 }
@@ -423,7 +858,7 @@ function applyURL(){
   state.q = p.get('q') || '';
   const sortParam = p.get('sort');
   state.sort = (sortParam === 'az' || sortParam === 'random'
-                || sortParam === 'recent')
+                || sortParam === 'recent' || sortParam === 'rating')
     ? sortParam : 'count';
   const seedParam = parseInt(p.get('seed'), 10);
   state.seed = (state.sort === 'random' && seedParam > 0) ? seedParam : null;
@@ -668,11 +1103,13 @@ async function loadFacets(){
   const data = await (await fetch(apiURL('/facets'))).json();
   for (const name of facetOf())
     if (data.facets[name]) buildFacetGroup(name, data.facets[name]);
+  if (state.mode === 'collections') await renderCollectionSidebar();
   $('#q').placeholder = MODES[state.mode].placeholder(
     (data.total || 0).toLocaleString());
   $('#sort').querySelector('[data-sort="count"]').textContent =
     MODES[state.mode].countLabel;
   $('#fav-note').hidden = state.mode !== 'favourites';
+  syncCollBtn();
 }
 
 /* ===== active filter chips ========================================== */
@@ -773,6 +1210,7 @@ function switchMode(mode, preset){
   state.filters = freshFilters(mode);
   state.labels = {};
   state.favKinds = new Set(['characters', 'artists']);
+  setSelectMode(false);          // a selection never crosses datasets
   if (preset){                          // pre-apply a filter (e.g. series)
     state.filters[preset.facet] = new Set([preset.value]);
     state.labels[preset.value] = preset.label;
@@ -797,6 +1235,13 @@ $('#modeswitch').addEventListener('click', e => {
 
 // Favourites -- a real link so Ctrl/middle-click opens its own tab,
 // but a plain click stays inside the app like the mode switch does.
+// Collections -- same link-then-intercept pattern as Favourites.
+$('#coll-btn').addEventListener('click', e => {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+  e.preventDefault();
+  switchMode('collections');
+});
+
 $('#fav-btn').addEventListener('click', e => {
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
@@ -946,6 +1391,79 @@ $('#sort').addEventListener('click', e => {
   go(1);
 });
 
+/* ---- collections: select mode, bulk bar, picker ------------------- */
+$('#select-toggle').addEventListener('click',
+  () => setSelectMode(!state.selecting));
+
+$('#bulk-clear').addEventListener('click', () => {
+  state.selected = {};
+  gallery.querySelectorAll('.tile.selected')
+         .forEach(t => t.classList.remove('selected'));
+  updateBulkBar();
+});
+
+$('#bulk-collect').addEventListener('click', () => {
+  const targets = pickerTargets();
+  if (!targets.length){ toast('Nothing selected'); return; }
+  openCollections(targets);
+});
+
+// Document level: the same ＋/✎/✕ controls appear in the picker and
+// in the Collections sidebar, so one handler keeps both behaving alike.
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-colclose]')){ closeCollections(); return; }
+  const add = e.target.closest('[data-cpadd]');
+  if (add){
+    const id = +add.dataset.cpadd;
+    if ($('#colpicker').hidden) openCollections([]).then(
+      () => setPendingParent(id, collNameOf(id)));
+    else setPendingParent(id, collNameOf(id));
+    return;
+  }
+  const ren = e.target.closest('[data-cpren]');
+  if (ren){ renameCollection(+ren.dataset.cpren); return; }
+  const del = e.target.closest('[data-cpdel]');
+  if (del) deleteCollection(+del.dataset.cpdel);
+});
+
+// Collections sidebar: choose which folder the gallery shows.
+facetsEl.addEventListener('click', e => {
+  if (state.mode !== 'collections') return;
+  if (e.target.closest('#cs-manage')){ openCollections([]); return; }
+  const nameBtn = e.target.closest('.cs-name');
+  if (!nameBtn) return;
+  const id = nameBtn.dataset.colid;
+  state.filters.col = (id === COLL_ALL) ? new Set() : new Set([id]);
+  state.labels[id] = nameBtn.textContent.trim();
+  refreshChips();   // otherwise the active-filter bar never learns
+  go(1);
+});
+
+$('#colpicker-tree').addEventListener('change', e => {
+  const cb = e.target.closest('.cp-check');
+  if (cb) applyMembership(+cb.dataset.cpid, cb.checked);
+});
+
+$('#colpicker-newgo').addEventListener('click', async () => {
+  const input = $('#colpicker-newname');
+  const name = input.value.trim();
+  if (!name){ toast('A collection needs a name'); input.focus(); return; }
+  input.value = '';
+  await createCollection(name, pendingParent);
+});
+
+$('#colpicker-newname').addEventListener('keydown', e => {
+  if (e.key === 'Enter'){ e.preventDefault(); $('#colpicker-newgo').click(); }
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('#colpicker').hidden){
+    closeCollections();
+    return;
+  }
+  if (e.key === 'Escape' && state.selecting) setSelectMode(false);
+});
+
 // gallery: browse to a series, preview, search a tag, filter, or copy
 gallery.addEventListener('click', e => {
   const tile = e.target.closest('.tile');
@@ -956,6 +1474,32 @@ gallery.addEventListener('click', e => {
   if (e.target.closest('.tile-fav-btn')){
     e.preventDefault();
     toggleFavourite(tile);
+    return;
+  }
+
+  // Half-star hit areas, directly below the heart.
+  const zone = e.target.closest('.ts-z');
+  if (zone){
+    e.preventDefault();
+    setRating(tile, parseFloat(zone.dataset.stars));
+    return;
+  }
+
+  // File this card into collections.
+  if (e.target.closest('.collectbtn')){
+    e.preventDefault();
+    openCollections([{ kind: tile.dataset.kind, slug: tile.dataset.slug,
+                       name: tile.dataset.name || tile.dataset.slug }]);
+    return;
+  }
+
+  // While selecting, a bare click on a tile ticks it. The overlay's own
+  // buttons still do their usual job, so you can file without leaving
+  // the mode.
+  if (state.selecting && !e.target.closest('.actbtn')
+      && !e.target.closest('.copybtn')){
+    e.preventDefault();
+    toggleTileSelection(tile);
     return;
   }
 
@@ -1100,5 +1644,6 @@ if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   // The hearted slugs must be known before the first gallery render, or
   // every tile would paint unhearted and then flicker on.
   await loadFavourites();
+  loadCollCount();          // the pill's tally; not needed before paint
   applyURL();
 })();

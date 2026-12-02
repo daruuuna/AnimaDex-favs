@@ -12,7 +12,18 @@ import os
 from urllib.parse import quote
 
 from .config import Config
-from .db import sanitize_filename
+from .db import sanitize_filename, stars_from_db
+
+
+def _rating(row):
+    """Stars 0..5 in half-steps, or None when unrated.
+
+    Tolerant of a row that carries no `rating` column, so the
+    serializers stay usable by callers that did not ask for it.
+    """
+    if 'rating' not in row.keys():
+        return None
+    return stars_from_db(row['rating'])
 
 
 def thumb_path(cfg: Config, mode: str, filename: str) -> str:
@@ -104,6 +115,7 @@ def serialize_character(row) -> dict:
         'thumb_url': thumb_url('characters', slug, v),
         'img_url':   img_url(  'characters', slug, v),
         'has_image': True,
+        'rating': _rating(row),
     }
 
 
@@ -119,6 +131,7 @@ def serialize_artist(row) -> dict:
         'thumb_url': thumb_url('artists', slug, v),
         'img_url':   img_url(  'artists', slug, v),
         'has_image': True,
+        'rating': _rating(row),
     }
 
 
@@ -146,7 +159,31 @@ def serialize_favourite(row) -> dict:
         'has_image': True,
         'favourited': True,
         'added_at': row['fav_created'],
+        'rating': _rating(row),
     }
+
+
+def collection_paths_for(conn, results, default_kind=None):
+    """Attach `collections` to each serialised tile: the folder paths it
+    is filed in, e.g. ['Blue Archive › Abydos › Seminars'].
+
+    Two queries for the whole page rather than two per tile. Only the
+    folders an entry is filed in *directly* are listed -- a path already
+    names its ancestors, so repeating 'Blue Archive' as a separate entry
+    would be noise. The count shown on the badge is therefore the number
+    of distinct places the card was put, not the number of folders above
+    it, which is the more useful reading.
+    """
+    from . import db
+    if not results:
+        return results
+    paths = db.collection_path_map(conn)
+    members = db.collections_for(conn)
+    for r in results:
+        kind = r.get('kind') or default_kind
+        ids = members.get((kind, r['slug']), []) if kind else []
+        r['collections'] = sorted(paths.get(i, '?') for i in ids)
+    return results
 
 
 def serialize_copyright(row, conn=None) -> dict:

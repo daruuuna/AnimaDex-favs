@@ -75,3 +75,60 @@ CREATE TABLE IF NOT EXISTS favourites (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_fav_kind_created
     ON favourites(kind, created_at DESC, slug);
+
+-- Personal star rating for a catalogue entry. Deliberately its own table
+-- rather than a column on characters/artists: the catalogue is a derived
+-- artifact you may rebuild wholesale (the artist set alone may triple),
+-- while your ratings are yours and must survive that.
+--
+-- `value` holds HALF STARS as an integer 0..10, so 9 means 4.5 stars.
+-- Whole numbers compare and index cleanly; a float would not.
+--
+-- Absence of a row means "not rated", which is a real, separate state
+-- from a rating of 0 stars -- the API speaks stars as 0..5 and converts
+-- here, so callers never see the doubling.
+CREATE TABLE IF NOT EXISTS ratings (
+    kind       TEXT NOT NULL,     -- 'characters' | 'artists'
+    slug       TEXT NOT NULL,
+    value      INTEGER NOT NULL CHECK (value BETWEEN 0 AND 10),
+    updated_at TEXT NOT NULL,     -- ISO-8601 UTC
+    PRIMARY KEY (kind, slug)
+) WITHOUT ROWID;
+
+-- Collections: user-named folders for characters and artists, nestable
+-- like directories. A folder holds other folders and entries; nothing
+-- here duplicates catalogue data, so deleting a collection never touches
+-- the character or artist themselves.
+--
+-- parent_id IS NULL means a top-level collection. The name is unique
+-- among siblings only -- two "Abydos" clubs under different academies
+-- are legitimate -- which is why the index coalesces the NULL: SQLite
+-- treats NULLs as distinct, so a plain UNIQUE(parent_id, name) would
+-- happily allow duplicate roots.
+--
+-- The foreign key is documentation only; this app does not enable
+-- PRAGMA foreign_keys, so ON DELETE CASCADE would not fire. Deleting a
+-- collection is handled explicitly in db.delete_collection().
+CREATE TABLE IF NOT EXISTS collections (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL,
+    parent_id  INTEGER REFERENCES collections(id),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_coll_sibling
+    ON collections(IFNULL(parent_id, 0), name);
+CREATE INDEX IF NOT EXISTS idx_coll_parent ON collections(parent_id);
+
+-- Which entries sit in which collection. Stored only against the node
+-- the user actually filed them under -- the "a card in a child folder is
+-- also in its parent" rule is applied when reading, not duplicated here
+-- on write, so moving a folder never has to touch these rows.
+CREATE TABLE IF NOT EXISTS collection_members (
+    collection_id INTEGER NOT NULL REFERENCES collections(id),
+    kind   TEXT NOT NULL,          -- 'characters' | 'artists'
+    slug   TEXT NOT NULL,
+    added_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now')),
+    PRIMARY KEY (collection_id, kind, slug)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_cmem_entity
+    ON collection_members(kind, slug);

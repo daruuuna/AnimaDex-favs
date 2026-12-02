@@ -524,6 +524,43 @@ body.no-sidebar .main{border-left:none}
   .tile-fav-btn{opacity:1;pointer-events:auto}
 }
 
+/* star rating -- sits directly below the heart.
+   Hidden until hover like the heart, EXCEPT once a rating exists: then
+   it stays put, so ratings are readable at a glance while browsing. */
+.tile-stars{
+  position:absolute;top:43px;left:9px;z-index:6;
+  padding:2px 5px;border-radius:7px;
+  background:rgba(7,7,14,.6);backdrop-filter:blur(8px);
+  opacity:0;pointer-events:none;transition:opacity .15s;
+}
+.tile:hover .tile-stars,
+.tile:focus-within .tile-stars,
+.tile-stars.rated{opacity:1;pointer-events:auto}
+@media(hover:none){
+  .tile-stars{opacity:1;pointer-events:auto}
+}
+/* The grey row is in normal flow so it defines the width; the gold row
+   is absolutely positioned over it and clipped by a percentage. That
+   pairing is what makes a half-star land exactly halfway -- sizing the
+   row by hand would drift with font metrics. */
+.ts-row{
+  position:relative;display:block;height:13px;
+  font-size:12px;line-height:13px;letter-spacing:1.4px;
+  white-space:nowrap;
+}
+.ts-bg{display:block;color:rgba(255,255,255,.3)}
+.ts-fg{
+  position:absolute;left:0;top:0;width:var(--pct,0%);
+  overflow:hidden;white-space:nowrap;color:#ffc94a;
+}
+.ts-zones{position:absolute;left:5px;right:5px;top:2px;bottom:2px;
+  display:flex}
+.ts-z{
+  flex:1 1 0;min-width:0;padding:0;border:0;background:transparent;
+  cursor:pointer;
+}
+.ts-z:hover{background:rgba(255,255,255,.15);border-radius:2px}
+
 /* hover overlay ------------------------------------------------------- */
 .overlay{
   position:absolute;inset:0;display:flex;flex-direction:column;
@@ -878,4 +915,150 @@ body.character-page{display:block}
 .char-cta-btn.primary:hover{filter:brightness(1.08)}
 @media (max-width:760px){
   .char-main{grid-template-columns:1fr}
+}
+
+/* ===== multi-select ================================================= */
+.sel-toggle{
+  margin-left:auto;font-size:11.5px;font-weight:700;letter-spacing:.3px;
+  padding:5px 11px;border-radius:999px;color:var(--muted);
+  background:transparent;border:1px solid var(--line-bright);
+  cursor:pointer;transition:color .15s,border-color .15s,background .15s;
+  white-space:nowrap;
+}
+.sel-toggle:hover{color:var(--text);border-color:var(--c2)}
+.sel-toggle.on{color:#fff;background:var(--grad);border-color:transparent}
+
+.bulkbar{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  margin:0 0 14px;padding:9px 13px;border-radius:11px;
+  background:rgba(139,92,255,.10);border:1px solid rgba(139,92,255,.38);
+}
+.bulk-count{font-size:12.5px;font-weight:700;color:var(--text)}
+
+.gallery.selecting .tile{cursor:pointer}
+.tile.selected{outline:2px solid var(--c2);outline-offset:2px;
+  border-color:transparent}
+.tile.selected::after{
+  content:'✓';position:absolute;top:9px;left:calc(50% - 12px);z-index:7;
+  width:24px;height:24px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  font-size:13px;font-weight:800;color:#fff;background:var(--c2);
+  box-shadow:0 3px 12px -2px rgba(0,0,0,.7);
+}
+
+/* ===== collection picker =========================================== */
+.colpicker{
+  position:fixed;inset:0;z-index:90;display:flex;
+  align-items:center;justify-content:center;padding:20px;
+}
+.colpicker[hidden]{display:none}
+.colpicker-bg{position:absolute;inset:0;background:rgba(4,4,10,.82);
+  backdrop-filter:blur(4px)}
+.colpicker-box{
+  position:relative;display:flex;flex-direction:column;gap:11px;
+  width:min(92vw,480px);max-height:min(86vh,640px);
+  padding:20px 22px 18px;border-radius:16px;
+  background:var(--bg-soft);border:1px solid var(--line-bright);
+  box-shadow:0 30px 80px -20px rgba(0,0,0,.9);
+  animation:popin .26s cubic-bezier(.2,.7,.3,1);
+}
+.colpicker-close{
+  position:absolute;top:11px;right:11px;width:30px;height:30px;
+  border-radius:9px;font-size:14px;color:#fff;cursor:pointer;
+  background:rgba(255,255,255,.06);border:1px solid var(--line-bright);
+}
+.colpicker-close:hover{border-color:var(--c2)}
+.colpicker-title{font-size:16px;font-weight:800;letter-spacing:.3px}
+.colpicker-sub{font-size:12px;color:var(--muted);font-weight:600;
+  margin-top:-4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  padding-right:34px}
+.colpicker-tree{overflow-y:auto;flex:1 1 auto;min-height:60px;
+  margin:0;padding:0}
+.colpicker-empty,.colpicker-err{
+  font-size:12.5px;color:var(--muted);line-height:1.6;margin:6px 0}
+.colpicker-err{color:var(--c1)}
+.colpicker ul{list-style:none;margin:0;padding:0}
+.cp-kids{margin-left:15px;border-left:1px dashed var(--line-bright);
+  padding-left:5px}
+.cp-row{
+  display:flex;align-items:center;gap:8px;padding:5px 6px;
+  border-radius:8px;cursor:pointer;transition:background .13s;
+}
+.cp-row:hover{background:var(--panel-2)}
+.cp-check{flex-shrink:0;accent-color:var(--c2);cursor:pointer;margin:0}
+.cp-name{flex:1 1 auto;font-size:13px;font-weight:600;color:var(--text);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cp-node.member > .cp-row > .cp-name{color:var(--c3)}
+.cp-n{flex-shrink:0;font-size:10.5px;font-weight:700;color:var(--faint);
+  min-width:14px;text-align:right}
+.cp-acts{display:flex;gap:2px;opacity:0;transition:opacity .13s}
+.cp-row:hover .cp-acts,.cp-row:focus-within .cp-acts{opacity:1}
+.cp-act{
+  width:22px;height:22px;border-radius:6px;font-size:11px;line-height:1;
+  color:var(--muted);cursor:pointer;background:transparent;
+  border:1px solid transparent;display:flex;align-items:center;
+  justify-content:center;padding:0;
+}
+.cp-act:hover{color:var(--text);border-color:var(--line-bright);
+  background:var(--panel-2)}
+.cp-del:hover{color:#fff;background:rgba(255,46,136,.22);
+  border-color:rgba(255,46,136,.5)}
+.colpicker-new{display:flex;gap:8px}
+.colpicker-new input{
+  flex:1 1 auto;min-width:0;font-size:12.5px;padding:8px 11px;
+  border-radius:9px;color:var(--text);background:rgba(255,255,255,.05);
+  border:1px solid var(--line-bright);
+}
+.colpicker-new input:focus{outline:none;border-color:var(--c2)}
+.colpicker-hint{font-size:10.5px;color:var(--faint);line-height:1.55;
+  margin:0}
+@media(max-width:540px){
+  .colpicker-box{padding:16px}
+  .cp-acts{opacity:1}          /* no hover on touch */
+}
+
+/* ===== collections page sidebar ==================================== */
+.cs-row{
+  display:flex;align-items:center;gap:6px;padding:5px 7px;
+  border-radius:8px;transition:background .13s;
+}
+.cs-row:hover{background:var(--panel-2)}
+.cs-row.on{background:rgba(139,92,255,.17)}
+.cs-row.on .cs-name{color:#fff}
+.cs-name{
+  flex:1 1 auto;min-width:0;text-align:left;font-size:12.5px;
+  font-weight:600;color:var(--text);background:none;border:0;padding:0;
+  cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.cs-n{flex-shrink:0;font-size:10.5px;font-weight:700;color:var(--faint);
+  min-width:14px;text-align:right}
+.cs-manage{
+  display:block;width:100%;margin-top:10px;padding:7px;border-radius:9px;
+  font-size:11.5px;font-weight:700;color:var(--muted);cursor:pointer;
+  background:transparent;border:1px dashed var(--line-bright);
+}
+.cs-manage:hover{color:var(--text);border-color:var(--c2)}
+#facets .cp-acts{opacity:0}
+#facets .cs-row:hover .cp-acts,
+#facets .cs-row:focus-within .cp-acts{opacity:1}
+/* manage-only picker: nothing to tick, so drop the column */
+.colpicker.manage .cp-check{display:none}
+
+/* ===== collection badge on a tile ================================== */
+.badge-coll{position:relative;cursor:help;color:#fff}
+.badge-coll i{color:var(--c3);font-style:normal}
+.coll-pop{
+  display:none;position:absolute;top:calc(100% + 6px);right:0;z-index:9;
+  min-width:130px;max-width:220px;padding:7px 9px;border-radius:9px;
+  background:rgba(7,7,14,.96);border:1px solid var(--line-bright);
+  box-shadow:0 10px 26px -8px rgba(0,0,0,.9);
+}
+.badge-coll:hover .coll-pop,.badge-coll:focus .coll-pop{display:block}
+.coll-pop ul{list-style:none;margin:0;padding:0}
+.coll-pop li{font-size:10.5px;font-weight:600;color:var(--text);
+  line-height:1.55;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+@media(max-width:540px){
+  .coll-pop{display:block;position:static;box-shadow:none;
+    background:transparent;border:0;padding:2px 0 0;max-width:120px}
 }

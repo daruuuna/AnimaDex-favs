@@ -18,6 +18,8 @@ from .ratelimit import RateLimiter
 from .routes.api_gallery import api as api_gallery_bp
 from .routes.api_images import images_bp
 from .routes.favourites import favourites_bp
+from .routes.ratings import ratings_bp
+from .routes.collections import collections_bp
 from .routes.pages import pages as pages_bp
 from .routes.sitemap import sitemap_bp
 
@@ -67,6 +69,8 @@ def create_app(cfg: Config | None = None) -> Flask:
     app.register_blueprint(images_bp)
     app.register_blueprint(sitemap_bp)
     app.register_blueprint(favourites_bp)
+    app.register_blueprint(ratings_bp)
+    app.register_blueprint(collections_bp)
 
     return app
 
@@ -84,14 +88,17 @@ def _ensure_database(cfg: Config) -> None:
     try:
         chars = db.count_characters(conn)
         artists = db.count_artists(conn)
-        # A re-imported dataset can drop a favourited entry; pruning
-        # keeps the favourites count honest instead of listing blanks.
-        orphans = db.prune_favourites(conn)
+        # A re-imported dataset can drop an entry. Favourites and ratings
+        # both key off (kind, slug), so both are pruned the same way --
+        # otherwise a stale rating would silently resurface if a slug
+        # ever came back, and 'rated' counts would lie.
+        orphans = (db.prune_favourites(conn) + db.prune_ratings(conn)
+                   + db.prune_collection_members(conn))
         conn.commit()
     finally:
         conn.close()
     print(f'Ready: {chars} characters, {artists} artists  ({path})',
           flush=True)
     if orphans:
-        print(f'Pruned {orphans} favourite(s) no longer in the dataset.',
-              flush=True)
+        print(f'Pruned {orphans} favourite/rating row(s) no longer in '
+              f'the dataset.', flush=True)

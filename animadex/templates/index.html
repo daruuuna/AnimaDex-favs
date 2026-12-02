@@ -58,9 +58,20 @@
       <span class="fav-count" id="fav-count" hidden>0</span>
     </a>
 
+    <!-- Your folders. Same pill shape as Favourites, since they are the
+         two personal views. -->
+    <a class="fav-btn coll-btn" id="coll-btn" href="/?mode=collections"
+       title="Your collections">
+      <span class="fav-ico" aria-hidden="true">▤</span>
+      <span class="fav-label">Collections</span>
+      <span class="fav-count" id="coll-count" hidden>0</span>
+    </a>
+
     <div class="sort" id="sort">
       <button data-sort="count" class="on">Image Count</button>
       <button data-sort="az">A–Z</button>
+      <button data-sort="rating" title="Unrated entries sort last"
+              hidden>★ Rating</button>
       <button data-sort="recent" hidden>Recently Added</button>
       <button data-sort="random" title="Click again to reshuffle">⚄ Random</button>
     </div>
@@ -79,6 +90,21 @@
         <span id="resultcount" class="rc">Loading…</span>
         <div id="chips" class="activechips"></div>
         <button id="clearall" class="clearall" hidden>Clear all ✕</button>
+        <button id="select-toggle" class="sel-toggle" type="button"
+                aria-pressed="false"
+                title="Tick several cards, then file them all at once">
+          <span class="sel-label">Select multiple</span>
+        </button>
+      </div>
+
+      <!-- Bulk action bar: appears only while selecting with something
+           ticked. Filing uses the same picker as a single card, so there
+           is one mechanism reached from two places. -->
+      <div id="bulkbar" class="bulkbar" hidden>
+        <span id="bulk-count" class="bulk-count">0 selected</span>
+        <button id="bulk-collect" type="button"
+                class="favbar-btn primary">File into collection…</button>
+        <button id="bulk-clear" type="button" class="favbar-btn">Clear</button>
       </div>
 
       <!-- Favourites toolbar: narrow the list by type, back it up, or
@@ -158,6 +184,29 @@
         <span id="modal-sub" class="modal-sub"></span>
       </figcaption>
     </figure>
+  </div>
+
+  <!-- Collection picker: the tree, plus the controls that maintain it.
+       Opens from a card's "Collections" button and from the bulk bar. -->
+  <div id="colpicker" class="colpicker" hidden>
+    <div class="colpicker-bg" data-colclose></div>
+    <div class="colpicker-box" role="dialog" aria-modal="true"
+         aria-labelledby="colpicker-title">
+      <button class="colpicker-close" data-colclose title="Close (Esc)">✕</button>
+      <h2 id="colpicker-title" class="colpicker-title">Collections</h2>
+      <p id="colpicker-sub" class="colpicker-sub"></p>
+      <div id="colpicker-tree" class="colpicker-tree"></div>
+      <div class="colpicker-new">
+        <input id="colpicker-newname" type="text" maxlength="80"
+               placeholder="New collection name…"
+               aria-label="New collection name">
+        <button id="colpicker-newgo" type="button"
+                class="favbar-btn primary">Add</button>
+      </div>
+      <p class="colpicker-hint">Ticking a folder files the card there.
+        Anything inside a folder also counts as being in it. Deleting a
+        folder moves its contents up a level.</p>
+    </div>
   </div>
 
   <!-- Backdrop behind the mobile sidebar drawer. -->

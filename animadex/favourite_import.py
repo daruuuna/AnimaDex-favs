@@ -109,7 +109,7 @@ def _looks_like_csv(text: str) -> bool:
     return False
 
 
-def _entries_from_csv(text: str) -> list[tuple[str | None, str, str]]:
+def _entries_from_csv(text: str) -> list[tuple]:
     reader = csv.DictReader(io.StringIO(text))
     fields = {(f or '').strip().lower(): f for f in (reader.fieldnames or [])}
 
@@ -130,11 +130,20 @@ def _entries_from_csv(text: str) -> list[tuple[str | None, str, str]]:
             kind = KIND_BY_LABEL.get(label)
             slug = slug or col(row, 'slug')
         name = col(row, 'name')
-        out.append((kind, slug, name))
+        # Personal state, present only in exports from this build. Older
+        # files -- including the hosted site's -- simply lack the columns.
+        extra = {}
+        if col(row, 'rating'):
+            extra['rating'] = col(row, 'rating')
+        if col(row, 'collections'):
+            extra['collections'] = [c.strip()
+                                    for c in col(row, 'collections').split(';')
+                                    if c.strip()]
+        out.append((kind, slug, name, extra))
     return out
 
 
-def _entries_from_txt(text: str) -> list[tuple[str | None, str, str]]:
+def _entries_from_txt(text: str) -> list[tuple]:
     out = []
     # Entries are separated by one or more blank lines.
     for block in re.split(r'\n[ \t]*\n', text):
@@ -156,7 +165,7 @@ def _entries_from_txt(text: str) -> list[tuple[str | None, str, str]]:
                 kind = KIND_BY_LABEL.get(label.group(1).lower())
                 slug = lines[1].strip()
                 name = label.group(2).strip()
-        out.append((kind, slug or '', name))
+        out.append((kind, slug or '', name, {}))
     return out
 
 
@@ -165,7 +174,7 @@ def detect_format(raw: bytes | str) -> str:
     return 'csv' if _looks_like_csv(_decode(raw)) else 'txt'
 
 
-def parse_export(raw: bytes | str) -> list[tuple[str | None, str, str]]:
+def parse_export(raw: bytes | str) -> list[tuple]:
     """Turn export file contents into (kind, slug, name) in file order.
 
     ``kind`` is None for anything we could not classify; the importer
@@ -190,14 +199,18 @@ def import_entries(conn, entries, replace=False, now=None) -> dict:
     """
     now = now or datetime.now(timezone.utc)
     summary = {'added': 0, 'existing': 0, 'duplicate': 0,
-               'unknown': 0, 'unknown_slugs': [], 'total': 0}
+               'unknown': 0, 'unknown_slugs': [], 'total': 0,
+               'ratings': 0, 'filings': 0}
 
     with conn:                          # one transaction for the whole import
         if replace:
             conn.execute('DELETE FROM favourites')
 
         seen = set()
-        for offset, (kind, slug, _name) in enumerate(entries):
+        for offset, entry in enumerate(entries):
+            # 3-tuples are still accepted so any older caller keeps working.
+            kind, slug, _name = entry[0], entry[1], entry[2]
+            extra = entry[3] if len(entry) > 3 else {}
             if kind not in db.FAV_TABLES or not slug:
                 summary['unknown'] += 1
                 if len(summary['unknown_slugs']) < 10:
@@ -214,6 +227,28 @@ def import_entries(conn, entries, replace=False, now=None) -> dict:
                 summary['duplicate'] += 1
                 continue
             seen.add(key)
+
+            # Rating and folder filings are applied whether or not the
+            # entry was already hearted -- they describe the card, not the
+            # heart, and an import that only half-restored them would be
+            # worse than none. They are never wiped by `replace`, which
+            # covers the hearted list only: plenty of rated or filed
+            # cards are not favourites at all.
+            if extra.get('rating'):
+                try:
+                    if db.set_rating(conn, kind, known, extra['rating']):
+                        summary['ratings'] += 1
+                except Exception:
+                    pass          # a bad value must not fail the import
+            for path in extra.get('collections') or []:
+                try:
+                    cid = db.resolve_collection_path(conn, path)
+                except db.CollectionError:
+                    cid = None
+                if cid:
+                    db.add_members(conn, cid, kind, [known])
+                    summary['filings'] += 1
+
             if db.is_favourite(conn, *key):
                 summary['existing'] += 1
                 continue

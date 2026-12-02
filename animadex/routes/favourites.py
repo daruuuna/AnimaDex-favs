@@ -76,17 +76,32 @@ KIND_LABELS = {'characters': 'Character', 'artists': 'Artist'}
 # `url` is last so an existing spreadsheet keeps its column order, and it
 # is what lets a downloaded file be fed straight back to /import.
 EXPORT_COLUMNS = ('kind', 'name', 'slug', 'trigger', 'copyright',
+                  'rating', 'collections',
                   'count', 'added_at', 'url')
 
 
 def _export_rows(conn):
+    """Your hearted list plus the personal state hanging off it.
+
+    `rating` is ordinary stars (4.5), not the stored half-step integer,
+    so the file reads naturally. `collections` is a ';'-separated list of
+    folder paths -- ';' rather than ',' because paths contain neither but
+    a CSV field needs something that will not fight the delimiter.
+    """
+    paths = db.collection_path_map(conn)
+    members = db.collections_for(conn)
     for r in db.list_favourites(conn):
+        ids = members.get((r['kind'], r['slug']), [])
         yield {
             'kind':      KIND_LABELS.get(r['kind'], r['kind']),
             'name':      r['name'],
             'slug':      r['slug'],
             'trigger':   r['trigger'],
             'copyright': r['copyright'],
+            'rating':    ('' if r['rating'] is None
+                          else db.stars_from_db(r['rating'])),
+            'collections': ';'.join(
+                sorted(paths.get(i, '?') for i in ids)),
             'count':     r['count'],
             'added_at':  r['fav_created'],
             'url':       entry_url(r['kind'], r['slug']),

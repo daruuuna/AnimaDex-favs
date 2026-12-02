@@ -6,7 +6,8 @@ from flask import Blueprint, abort, current_app, g, jsonify, request
 
 from .. import db
 from ..images import (serialize_character, serialize_artist,
-                      serialize_copyright, serialize_favourite)
+                      serialize_copyright, serialize_favourite,
+                      collection_paths_for)
 
 api = Blueprint('api_gallery', __name__)
 
@@ -27,15 +28,25 @@ DATASETS = {
         'count':     db.count_artists,
         'serialize': serialize_artist,
     },
-    # Your own hearted list. It spans both datasets, so it has no
-    # facets of its own -- the sidebar hides itself, as it does for the
-    # copyright browse view.
+    # Your own hearted list. It spans both datasets, so its filters are
+    # synthesised rather than read off one table -- see
+    # db.favourite_facet_values.
     'favourites': {
-        'facets':    (),
+        'facets':    db.FAV_FACETS,
         'search':    db.search_favourites,
+        'facet':     db.favourite_facet_values,
+        'count':     db.count_favourites,
+        'serialize': serialize_favourite,
+    },
+    # Your folders. `col` is carried as a facet purely so the existing
+    # URL and chip plumbing picks it up; the sidebar draws the tree
+    # itself instead of a checkbox list.
+    'collections': {
+        'facets':    ('col',),
+        'search':    db.search_collections,
         'facet':     lambda conn, name, q='', limit=30:
                      {'label': name, 'total': 0, 'values': []},
-        'count':     db.count_favourites,
+        'count':     db.count_collections,
         'serialize': serialize_favourite,
     },
 }
@@ -79,7 +90,10 @@ def api_search(mode):
     plumb = DATASETS.get(mode)
     if plumb is None:
         abort(404)
-    private = mode == 'favourites'
+    # Every dataset now carries personal state on its tiles -- your
+    # rating and the folders you filed an entry into -- so none of these
+    # responses may be served from a shared cache.
+    private = True
     args = request.args
     page_size = current_app.config['ANIMADEX'].gallery.page_size
     try:
@@ -102,6 +116,9 @@ def api_search(mode):
         seed=args.get('seed'),
     )
     results = [plumb['serialize'](r) for r in rows]
+    # One membership lookup for the whole page, rather than one per tile.
+    collection_paths_for(g.db, results,
+                         default_kind=mode if mode in db.FAV_TABLES else None)
     resp = jsonify(
         total=total,
         page=page,

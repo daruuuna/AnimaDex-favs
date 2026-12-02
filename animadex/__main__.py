@@ -84,8 +84,10 @@ def _cmd_import_favourites(args):
         print(f'No favourites found in {args.file}.', file=sys.stderr)
         return 1
 
-    chars = sum(1 for k, _, _ in entries if k == 'characters')
-    artists = sum(1 for k, _, _ in entries if k == 'artists')
+    # Entries are 4-tuples (kind, slug, name, extras); index rather than
+    # unpack so this survives the shape changing again.
+    chars = sum(1 for e in entries if e[0] == 'characters')
+    artists = sum(1 for e in entries if e[0] == 'artists')
     print(f'{args.file}: {len(entries)} entries read as '
           f'{favimport.detect_format(raw).upper()}'
           f' -- {chars} characters, {artists} artists.')

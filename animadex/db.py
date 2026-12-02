@@ -335,10 +335,13 @@ def search_characters(conn, q='', sort='count', filters=None,
         order, sort_params = SHUFFLE_ORDER, [_seed(seed)]
     elif sort == 'az':
         order, sort_params = 'name_lower', []
+    elif sort == 'rating':
+        order, sort_params = RATING_ORDER, []
     else:
         order, sort_params = 'count DESC, name_lower', []
     rows = conn.execute(
-        f'SELECT {",".join(_CHAR_RESULT)} FROM characters{wsql} '
+        f'SELECT {",".join(_CHAR_RESULT)},'
+        f'{_rating_select("characters")} FROM characters{wsql} '
         f'ORDER BY {order} LIMIT ? OFFSET ?',
         params + sort_params + [page_size,
                                  (page - 1) * page_size]).fetchall()
@@ -367,10 +370,13 @@ def search_artists(conn, q='', sort='count', filters=None,
         order, sort_params = SHUFFLE_ORDER, [_seed(seed)]
     elif sort == 'az':
         order, sort_params = 'name_lower', []
+    elif sort == 'rating':
+        order, sort_params = RATING_ORDER, []
     else:
         order, sort_params = 'count DESC, name_lower', []
     rows = conn.execute(
-        f'SELECT {",".join(_ARTIST_RESULT)} FROM artists{wsql} '
+        f'SELECT {",".join(_ARTIST_RESULT)},'
+        f'{_rating_select("artists")} FROM artists{wsql} '
         f'ORDER BY {order} LIMIT ? OFFSET ?',
         params + sort_params + [page_size,
                                  (page - 1) * page_size]).fetchall()
@@ -501,7 +507,10 @@ _FAV_UNION = """
          copyright_name, image_version, search_blob,
          (SELECT f.created_at FROM favourites f
            WHERE f.kind = 'characters'
-             AND f.slug = characters.character) AS fav_created
+             AND f.slug = characters.character) AS fav_created,
+         (SELECT r.value FROM ratings r
+           WHERE r.kind = 'characters'
+             AND r.slug = characters.character) AS rating
     FROM characters
    WHERE character IN
          (SELECT slug FROM favourites WHERE kind = 'characters')
@@ -511,7 +520,10 @@ _FAV_UNION = """
          '' AS copyright_name, image_version, search_blob,
          (SELECT f.created_at FROM favourites f
            WHERE f.kind = 'artists'
-             AND f.slug = artists.artist) AS fav_created
+             AND f.slug = artists.artist) AS fav_created,
+         (SELECT r.value FROM ratings r
+           WHERE r.kind = 'artists'
+             AND r.slug = artists.artist) AS rating
     FROM artists
    WHERE artist IN
          (SELECT slug FROM favourites WHERE kind = 'artists')
@@ -613,10 +625,65 @@ def search_favourites(conn, q='', sort='recent', filters=None,
         else:
             where.append('0')            # nothing ticked -> nothing shown
 
+    chosen = filters.get('copyright')
+    if chosen:
+        where.append('copyright IN (' + ','.join('?' * len(chosen)) + ')')
+        params.extend(chosen)
+
+    # Rating values arrive as the stored half-step integers, plus the
+    # literal 'none' for entries never rated -- which is its own state,
+    # not zero stars.
+    chosen = filters.get('rating')
+    if chosen:
+        halves, want_unrated = [], False
+        for x in chosen:
+            if x == 'none':
+                want_unrated = True
+                continue
+            # These arrive as the stored half-step integers straight from
+            # the facet, NOT as star values -- doubling them again would
+            # push every choice past the 0..10 range and silently match
+            # nothing.
+            try:
+                n = int(x)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= n <= 10:
+                halves.append(n)
+        parts = []
+        if halves:
+            parts.append('rating IN (' + ','.join('?' * len(halves)) + ')')
+            params.extend(halves)
+        if want_unrated:
+            parts.append('rating IS NULL')
+        if parts:
+            where.append('(' + ' OR '.join(parts) + ')')
+
+    # A folder filter reaches every subfolder too, so the picked ids are
+    # expanded before the comparison. The derived table is aliased `v`
+    # because collection_members has its own kind/slug columns and an
+    # unqualified reference would bind to the inner row instead.
+    chosen = filters.get('collection')
+    if chosen:
+        if list(chosen) == ['']:
+            where.append('NOT EXISTS (SELECT 1 FROM collection_members cm'
+                         ' WHERE cm.kind = v.kind AND cm.slug = v.slug)')
+        else:
+            ids = set()
+            for x in chosen:
+                if str(x).strip():
+                    ids |= descendant_ids(conn, int(x))
+            if ids:
+                marks = ','.join('?' * len(ids))
+                where.append('EXISTS (SELECT 1 FROM collection_members cm'
+                             f' WHERE cm.kind = v.kind AND cm.slug = v.slug'
+                             f' AND cm.collection_id IN ({marks}))')
+                params.extend(sorted(ids))
+
     wsql = (' WHERE ' + ' AND '.join(where)) if where else ''
 
     total = conn.execute(
-        'SELECT COUNT(*) FROM (' + _FAV_UNION + ')' + wsql,
+        'SELECT COUNT(*) FROM (' + _FAV_UNION + ') AS v' + wsql,
         params).fetchone()[0]
 
     if sort == 'az':
@@ -625,11 +692,13 @@ def search_favourites(conn, q='', sort='recent', filters=None,
         order, sort_params = 'rnd(slug, ?)', [_seed(seed)]
     elif sort == 'count':
         order, sort_params = 'count DESC, name_lower', []
+    elif sort == 'rating':
+        order, sort_params = RATING_ORDER, []
     else:                       # 'recent' -- newest heart first
         order, sort_params = 'fav_created DESC, name_lower', []
 
     rows = conn.execute(
-        f'SELECT * FROM ({_FAV_UNION}){wsql} '
+        f'SELECT * FROM ({_FAV_UNION}) AS v{wsql} '
         f'ORDER BY {order} LIMIT ? OFFSET ?',
         params + sort_params + [page_size, (page - 1) * page_size]).fetchall()
     return total, rows
@@ -650,6 +719,635 @@ def list_favourites(conn, kind=None):
         params.append(kind)
     sql += ' ORDER BY kind, name_lower'
     return conn.execute(sql, params).fetchall()
+
+
+# --- ratings ---------------------------------------------------
+# The DB stores half-stars as an integer 0..10; everything above it
+# speaks ordinary stars as a float 0..5. Converting in exactly one place
+# keeps SQL comparisons exact and the API readable.
+RATING_MAX_STARS = 5.0
+
+
+def stars_to_db(stars):
+    """Coerce a client-supplied rating to a stored 0..10, or None to
+    clear it. Anything off the half-star grid is snapped, so a stray
+    3.7 becomes 3.5 rather than an unreachable value."""
+    if stars is None or stars == '':
+        return None
+    try:
+        n = int(round(float(stars) * 2))
+    except (TypeError, ValueError):
+        return None
+    if n < 0 or n > RATING_MAX_STARS * 2:
+        return None
+    return n
+
+
+def stars_from_db(value):
+    """Inverse of stars_to_db: 9 -> 4.5, None -> None."""
+    if value is None:
+        return None
+    return value / 2.0
+
+
+def set_rating(conn, kind, slug, stars):
+    """Rate an entry, or clear its rating when `stars` is None.
+    Returns the star value now stored (None if it was cleared)."""
+    if kind not in FAV_TABLES:
+        raise ValueError(f'unknown kind {kind!r}')
+    value = stars_to_db(stars)
+    if value is None:
+        conn.execute('DELETE FROM ratings WHERE kind = ? AND slug = ?',
+                     (kind, slug))
+        return None
+    # The timestamp is produced by SQLite itself, matching how the
+    # favourites table records created_at, so it needs no Python import.
+    conn.execute(
+        "INSERT INTO ratings(kind, slug, value, updated_at) "
+        "VALUES(?, ?, ?, strftime('%Y-%m-%dT%H:%M:%S', 'now')) "
+        'ON CONFLICT(kind, slug) DO UPDATE SET value = excluded.value, '
+        'updated_at = excluded.updated_at',
+        (kind, slug, value))
+    return stars_from_db(value)
+
+
+def get_rating(conn, kind, slug):
+    row = conn.execute('SELECT value FROM ratings '
+                       'WHERE kind = ? AND slug = ?',
+                       (kind, slug)).fetchone()
+    return stars_from_db(row['value'] if row else None)
+
+
+def count_ratings(conn, kind=None):
+    sql, params = 'SELECT COUNT(*) FROM ratings', []
+    if kind:
+        sql += ' WHERE kind = ?'
+        params.append(kind)
+    return conn.execute(sql, params).fetchone()[0]
+
+
+def prune_ratings(conn):
+    """Drop ratings whose entry no longer exists -- the same job
+    prune_favourites does, for the same reason: a re-imported dataset
+    can leave rows pointing at nothing."""
+    removed = 0
+    for kind, (table, key) in FAV_TABLES.items():
+        removed += conn.execute(
+            f'DELETE FROM ratings WHERE kind = ? AND slug NOT IN '
+            f'(SELECT {key} FROM {table})', (kind,)).rowcount
+    return removed
+
+
+def _rating_select(kind):
+    """SELECT-list fragment exposing an entry's rating as `rating`.
+
+    Both `kind` and the table/column names come from FAV_TABLES, never
+    from a client, so interpolating them is safe. A scalar subquery adds
+    one column without disturbing the existing WHERE plumbing, and
+    SQLite lets ORDER BY reference the resulting alias.
+    """
+    table, key = FAV_TABLES[kind]
+    return ("(SELECT r.value FROM ratings r WHERE r.kind = '"
+            + kind + "' AND r.slug = " + table + '.' + key + ') AS rating')
+
+
+# Unrated entries sort last rather than tying with 0 stars, which is why
+# the COALESCE uses -1 and not 0.
+RATING_ORDER = 'COALESCE(rating, -1) DESC, name_lower'
+
+
+# --- collections ------------------------------------------------
+class CollectionError(ValueError):
+    """Rejected collection operation. Carries a message fit to show the
+    user, and the routes turn it into a 4xx."""
+
+
+def _coll_exists(conn, coll_id):
+    return conn.execute('SELECT 1 FROM collections WHERE id = ?',
+                        (coll_id,)).fetchone() is not None
+
+
+def _sibling_taken(conn, name, parent_id, exclude_id=None):
+    """Is `name` already used by another collection at this level?"""
+    sql = ('SELECT 1 FROM collections '
+           'WHERE name = ? AND IFNULL(parent_id, 0) = IFNULL(?, 0)')
+    params = [name, parent_id]
+    if exclude_id is not None:
+        sql += ' AND id <> ?'
+        params.append(exclude_id)
+    return conn.execute(sql + ' LIMIT 1', params).fetchone() is not None
+
+
+def descendant_ids(conn, coll_id, include_self=True):
+    """Every collection at or below `coll_id`, via a recursive walk.
+
+    This is what makes a card filed in a subfolder count as being in the
+    parent too -- the rule is applied here, at read time, rather than
+    being written out to every ancestor on file.
+    """
+    rows = conn.execute(
+        'WITH RECURSIVE sub(id) AS ('
+        '  SELECT ? '
+        '  UNION ALL '
+        '  SELECT c.id FROM collections c JOIN sub ON c.parent_id = sub.id'
+        ') SELECT id FROM sub', (coll_id,)).fetchall()
+    ids = {r['id'] for r in rows}
+    return ids if include_self else ids - {coll_id}
+
+
+def create_collection(conn, name, parent_id=None):
+    """Add a folder. Returns the new id."""
+    name = (name or '').strip()
+    if not name:
+        raise CollectionError('A collection needs a name')
+    if len(name) > 80:
+        raise CollectionError('That name is too long (80 characters max)')
+    if parent_id is not None and not _coll_exists(conn, parent_id):
+        raise CollectionError('That parent collection no longer exists')
+    if _sibling_taken(conn, name, parent_id):
+        raise CollectionError(
+            f'"{name}" already exists at that level')
+    cur = conn.execute(
+        'INSERT INTO collections(name, parent_id) VALUES(?, ?)',
+        (name, parent_id))
+    return cur.lastrowid
+
+
+def rename_collection(conn, coll_id, name):
+    name = (name or '').strip()
+    if not name:
+        raise CollectionError('A collection needs a name')
+    if len(name) > 80:
+        raise CollectionError('That name is too long (80 characters max)')
+    row = conn.execute('SELECT parent_id FROM collections WHERE id = ?',
+                       (coll_id,)).fetchone()
+    if row is None:
+        raise CollectionError('That collection no longer exists')
+    if _sibling_taken(conn, name, row['parent_id'], exclude_id=coll_id):
+        raise CollectionError(f'"{name}" already exists at that level')
+    conn.execute('UPDATE collections SET name = ? WHERE id = ?',
+                 (name, coll_id))
+    return True
+
+
+def _is_ancestor(conn, maybe_ancestor, node):
+    """Is maybe_ancestor at or above node?
+
+    Note the direction: descendant_ids walks DOWN from its argument, so
+    the question "is A above B?" is answered by "is B reachable from A?".
+    Getting this backwards lets a folder be moved inside its own child,
+    which silently detaches the whole branch from the tree.
+    """
+    return node in descendant_ids(conn, maybe_ancestor)
+
+
+def move_collection(conn, coll_id, parent_id):
+    """Re-parent a folder. Refuses to move one inside itself, which
+    would make the tree unreadable."""
+    if not _coll_exists(conn, coll_id):
+        raise CollectionError('That collection no longer exists')
+    if parent_id is None:
+        pass
+    elif not _coll_exists(conn, parent_id):
+        raise CollectionError('That parent collection no longer exists')
+    elif parent_id == coll_id or _is_ancestor(conn, coll_id, parent_id):
+        raise CollectionError(
+            'A collection cannot be moved inside itself')
+    name = conn.execute('SELECT name FROM collections WHERE id = ?',
+                        (coll_id,)).fetchone()['name']
+    if _sibling_taken(conn, name, parent_id, exclude_id=coll_id):
+        raise CollectionError(f'"{name}" already exists at that level')
+    conn.execute('UPDATE collections SET parent_id = ? WHERE id = ?',
+                 (parent_id, coll_id))
+    return True
+
+
+def delete_collection(conn, coll_id):
+    """Remove one folder, flattening rather than discarding.
+
+    Sub-collections move up to the grandparent and entries filed
+    directly here move with them, so deleting a folder never throws away
+    sorting work -- the characters and artists themselves are untouched
+    either way. Deleting a whole branch is therefore a leaf-first
+    operation, which is the safer default for a one-click control.
+
+    Returns {'promoted': n, 'members_moved': m}.
+    """
+    row = conn.execute('SELECT id, parent_id FROM collections WHERE id = ?',
+                       (coll_id,)).fetchone()
+    if row is None:
+        raise CollectionError('That collection no longer exists')
+    parent = row['parent_id']
+
+    # Move members up first, so a child that also holds the same entry
+    # does not end up orphaned by the membership insert below.
+    moved = conn.execute(
+        'INSERT OR IGNORE INTO collection_members'
+        '(collection_id, kind, slug, added_at) '
+        'SELECT ?, kind, slug, added_at FROM collection_members '
+        'WHERE collection_id = ?', (parent, coll_id)).rowcount \
+        if parent is not None else 0
+    conn.execute('DELETE FROM collection_members WHERE collection_id = ?',
+                 (coll_id,))
+    conn.execute('DELETE FROM collections WHERE id = ?', (coll_id,))
+    # Reparent AFTER the folder's own row is gone. Doing it first meant a
+    # child named the same as the folder it lived in collided with it in
+    # the sibling-unique index -- deleting "Blue Archive" while a child
+    # "Blue Archive" waited underneath raised a raw IntegrityError.
+    try:
+        promoted = conn.execute(
+            'UPDATE collections SET parent_id = ? WHERE parent_id = ?',
+            (parent, coll_id)).rowcount
+    except sqlite3.IntegrityError:
+        raise CollectionError(
+            'A collection at the level above already uses one of the '
+            'names being moved up. Rename it first.')
+    return {'promoted': promoted, 'members_moved': moved}
+
+
+def get_collection(conn, coll_id):
+    return conn.execute('SELECT * FROM collections WHERE id = ?',
+                        (coll_id,)).fetchone()
+
+
+def all_collections(conn):
+    """Flat list, siblings in case-insensitive alphabetical order."""
+    return conn.execute(
+        'SELECT id, name, parent_id FROM collections '
+        'ORDER BY name COLLATE NOCASE').fetchall()
+
+
+def collection_tree(conn, kind=None, slug=None):
+    """Nested folders as plain data, ready to serialise.
+
+    When `kind` and `slug` are given, each node also carries `member`:
+    true if that entry is filed here *or anywhere beneath it* -- the
+    parent-includes-children rule, applied on the way back up.
+
+    `slug` may be a list, which is how the bulk picker asks "is every one
+    of these already filed here?" -- a folder is only shown as ticked
+    when all of them are, so unticking it has a clear meaning.
+    """
+    rows = all_collections(conn)
+    nodes = {r['id']: {'id': r['id'], 'name': r['name'],
+                       'parent_id': r['parent_id'], 'children': [],
+                       'member': False} for r in rows}
+    if kind and slug:
+        slugs = [slug] if isinstance(slug, str) else list(slug)
+        reached = None
+        for one in slugs:
+            filed = {m['collection_id'] for m in conn.execute(
+                'SELECT collection_id FROM collection_members '
+                'WHERE kind = ? AND slug = ?', (kind, one))}
+            seen = set()
+            for cid in filed:             # walk each filing up to the root
+                node = nodes.get(cid)
+                while node and node['id'] not in seen:
+                    seen.add(node['id'])
+                    node = nodes.get(node['parent_id'])
+            reached = seen if reached is None else (reached & seen)
+        for cid in (reached or set()):
+            nodes[cid]['member'] = True
+    roots = []
+    for r in rows:                        # rows are name-ordered already
+        node = nodes[r['id']]
+        parent = nodes.get(r['parent_id']) if r['parent_id'] else None
+        (parent['children'] if parent else roots).append(node)
+    return roots
+
+
+def resolve_collection_path(conn, path, create=True):
+    """Find -- optionally creating -- the folder a 'A › B › C' path names.
+
+    Used when importing an export: the file carries paths, so restoring
+    it has to rebuild any folder that is not on this machine yet.
+    '>' is accepted as well as '›' so a hand-edited file still works.
+    """
+    norm = (path or '').replace('>', '\u203a')
+    parts = [p.strip() for p in norm.split('\u203a') if p.strip()]
+    if not parts:
+        return None
+    parent = None
+    for name in parts:
+        row = conn.execute(
+            'SELECT id FROM collections WHERE name = ? '
+            'AND IFNULL(parent_id, 0) = IFNULL(?, 0)',
+            (name, parent)).fetchone()
+        if row is not None:
+            parent = row['id']
+        elif create:
+            parent = create_collection(conn, name, parent)
+        else:
+            return None
+    return parent
+
+
+def collections_for(conn, kind=None, slugs=None):
+    """Directly-filed collection ids per entry -- the shape the browser
+    needs to stamp many tiles in one query instead of one per tile."""
+    sql = 'SELECT kind, slug, collection_id FROM collection_members'
+    params, where = [], []
+    if kind:
+        where.append('kind = ?')
+        params.append(kind)
+    if slugs:
+        where.append(f'slug IN ({",".join("?" * len(slugs))})')
+        params.extend(slugs)
+    if where:
+        sql += ' WHERE ' + ' AND '.join(where)
+    out = {}
+    for r in conn.execute(sql, params):
+        out.setdefault((r['kind'], r['slug']), []).append(r['collection_id'])
+    return out
+
+
+def add_members(conn, coll_id, kind, slugs):
+    if not _coll_exists(conn, coll_id):
+        raise CollectionError('That collection no longer exists')
+    if kind not in FAV_TABLES:
+        raise CollectionError("kind must be 'characters' or 'artists'")
+    added = 0
+    for slug in slugs or []:
+        if not slug:
+            continue
+        added += conn.execute(
+            'INSERT OR IGNORE INTO collection_members'
+            '(collection_id, kind, slug) VALUES(?, ?, ?)',
+            (coll_id, kind, slug)).rowcount
+    return added
+
+
+def remove_members(conn, coll_id, kind, slugs):
+    removed = 0
+    for slug in slugs or []:
+        removed += conn.execute(
+            'DELETE FROM collection_members '
+            'WHERE collection_id = ? AND kind = ? AND slug = ?',
+            (coll_id, kind, slug)).rowcount
+    return removed
+
+
+def collection_entries(conn, coll_id, kinds=None):
+    """Slugs filed at this collection or any descendant, grouped by
+    dataset. This is the read side of the parent-includes-children rule."""
+    ids = descendant_ids(conn, coll_id)
+    out = {k: set() for k in FAV_TABLES}
+    if not ids:
+        return out
+    marks = ','.join('?' * len(ids))
+    sql = (f'SELECT kind, slug FROM collection_members '
+           f'WHERE collection_id IN ({marks})')
+    params = list(ids)
+    if kinds:
+        wanted = {k for k in kinds if k in FAV_TABLES}
+        if not wanted:
+            return out
+        sql += ' AND kind IN (' + ','.join('?' * len(wanted)) + ')'
+        params.extend(sorted(wanted))
+    for r in conn.execute(sql, params):
+        if r['kind'] in out:
+            out[r['kind']].add(r['slug'])
+    return out
+
+
+def collection_counts(conn):
+    """Directly-filed entry counts per collection id."""
+    return {r['collection_id']: r['n'] for r in conn.execute(
+        'SELECT collection_id, COUNT(*) AS n FROM collection_members '
+        'GROUP BY collection_id')}
+
+
+def prune_collection_members(conn):
+    """Drop memberships pointing at entries that no longer exist, and
+    any collection left without a real parent."""
+    removed = 0
+    for kind, (table, key) in FAV_TABLES.items():
+        removed += conn.execute(
+            f'DELETE FROM collection_members WHERE kind = ? AND slug NOT IN '
+            f'(SELECT {key} FROM {table})', (kind,)).rowcount
+    dangling = conn.execute(
+        'DELETE FROM collection_members WHERE collection_id NOT IN '
+        '(SELECT id FROM collections)').rowcount
+    orphans = conn.execute(
+        'UPDATE collections SET parent_id = NULL WHERE parent_id NOT IN '
+        '(SELECT id FROM collections)').rowcount
+    return removed + dangling + orphans
+
+
+def collection_path_map(conn):
+    """id -> 'Parent › Child', for badges and facet labels."""
+    rows = {r['id']: r for r in conn.execute(
+        'SELECT id, name, parent_id FROM collections')}
+    out = {}
+    for cid in rows:
+        parts, node, guard = [], rows.get(cid), 0
+        while node and guard < 20:            # depth guard, just in case
+            parts.append(node['name'])
+            node = rows.get(node['parent_id']) if node['parent_id'] else None
+            guard += 1
+        out[cid] = ' › '.join(reversed(parts))
+    return out
+
+
+# The Collections page lists catalogue entries the way the favourites
+# page does -- one UNION across both tables -- but files them by folder
+# instead of by heart. `fav_created` is carried as NULL so the shared
+# serialiser keeps working, and `n_colls` feeds the tile badge.
+_COLL_UNION = """
+  SELECT 'characters' AS kind, character AS slug, name, name_lower,
+         trigger, count, url, core_tags, copyright,
+         copyright_name, image_version, search_blob,
+         NULL AS fav_created,
+         (SELECT r.value FROM ratings r WHERE r.kind = 'characters'
+           AND r.slug = characters.character) AS rating,
+         (SELECT COUNT(*) FROM collection_members cm
+           WHERE cm.kind = 'characters'
+             AND cm.slug = characters.character) AS n_colls
+    FROM characters
+   WHERE {where_c}
+  UNION ALL
+  SELECT 'artists' AS kind, artist AS slug, name, name_lower,
+         trigger, count, url, '' AS core_tags, '' AS copyright,
+         '' AS copyright_name, image_version, search_blob,
+         NULL AS fav_created,
+         (SELECT r.value FROM ratings r WHERE r.kind = 'artists'
+           AND r.slug = artists.artist) AS rating,
+         (SELECT COUNT(*) FROM collection_members cm
+           WHERE cm.kind = 'artists'
+             AND cm.slug = artists.artist) AS n_colls
+    FROM artists
+   WHERE {where_a}
+"""
+
+
+def _coll_view(where_c, where_a, params):
+    return _COLL_UNION.replace('{where_c}', where_c).replace(
+        '{where_a}', where_a), params
+
+
+# Descendants are expanded in SQL so one folder click reaches everything
+# filed beneath it without a query per level.
+_COLL_UNDER = ("{col} IN (WITH RECURSIVE sub(id) AS (SELECT ? UNION ALL"
+               " SELECT c.id FROM collections c"
+               " JOIN sub ON c.parent_id = sub.id)"
+               " SELECT cm.slug FROM collection_members cm"
+               " WHERE cm.kind = '{kind}'"
+               " AND cm.collection_id IN (SELECT id FROM sub))")
+
+_COLL_ANY = ("{col} IN (SELECT cm.slug FROM collection_members cm"
+             " WHERE cm.kind = '{kind}')")
+
+_COLL_NONE = ("NOT EXISTS (SELECT 1 FROM collection_members cm"
+              " WHERE cm.kind = '{kind}' AND cm.slug = {tbl}.{col})")
+
+
+def _fill(tmpl, col, kind, tbl):
+    return tmpl.format(col=col, kind=kind, tbl=tbl)
+
+
+def search_collections(conn, q='', sort='count', filters=None,
+                       page=1, page_size=72, seed=None):
+    """Cards filed in a collection, for the Collections page.
+
+    `filters['col']` picks the view:
+        missing / empty -> everything filed somewhere
+        ['']            -> the uncategorised -- filed in nothing
+        ['17']          -> collection 17 and every folder beneath it
+    """
+    filters = filters or {}
+    chosen = list(filters.get('col') or [])
+
+    if chosen == ['']:
+        union, params = _coll_view(
+            _fill(_COLL_NONE, 'character', 'characters', 'characters'),
+            _fill(_COLL_NONE, 'artist', 'artists', 'artists'), [])
+    elif chosen:
+        cid = int(chosen[0])
+        union, params = _coll_view(
+            _fill(_COLL_UNDER, 'character', 'characters', 'characters'),
+            _fill(_COLL_UNDER, 'artist', 'artists', 'artists'),
+            [cid, cid])
+    else:
+        union, params = _coll_view(
+            _fill(_COLL_ANY, 'character', 'characters', 'characters'),
+            _fill(_COLL_ANY, 'artist', 'artists', 'artists'), [])
+
+    where, wparams = [], []
+    for token in parse_query(q):
+        where.append("search_blob LIKE ? ESCAPE '\\'")
+        wparams.append(_like(token))
+    wsql = (' WHERE ' + ' AND '.join(where)) if where else ''
+
+    total = conn.execute(
+        'SELECT COUNT(*) FROM (' + union + ')' + wsql,
+        params + wparams).fetchone()[0]
+
+    if sort == 'az':
+        order, sort_params = 'name_lower', []
+    elif sort == 'rating':
+        order, sort_params = RATING_ORDER, []
+    elif sort == 'random':
+        order, sort_params = SHUFFLE_ORDER, [_seed(seed)]
+    else:
+        order, sort_params = 'count DESC, name_lower', []
+
+    rows = conn.execute(
+        f'SELECT * FROM ({union}){wsql} ORDER BY {order} LIMIT ? OFFSET ?',
+        params + wparams + sort_params
+        + [page_size, (page - 1) * page_size]).fetchall()
+    return total, rows
+
+
+def count_collections(conn):
+    """Distinct entries filed somewhere -- the page's default view."""
+    return conn.execute(
+        'SELECT COUNT(*) FROM ('
+        ' SELECT DISTINCT kind, slug FROM collection_members)'
+    ).fetchone()[0]
+
+
+def uncategorised_count(conn):
+    n = 0
+    for kind, (table, key) in FAV_TABLES.items():
+        n += conn.execute(
+            f'SELECT COUNT(*) FROM {table} t WHERE NOT EXISTS '
+            f'(SELECT 1 FROM collection_members cm WHERE cm.kind = ? '
+            f'AND cm.slug = t.{key})', (kind,)).fetchone()[0]
+    return n
+
+
+# --- favourites facets -------------------------------------------
+# The favourites page used to have no sidebar at all. Its filters are not
+# columns of one table, so they are offered here in the same
+# {value, label, count} shape the sidebar already understands.
+FAV_FACETS = ('copyright', 'rating', 'collection')
+
+
+def _star_text(stars):
+    if stars is None:
+        return 'Not rated'
+    whole = '★' * int(stars)
+    half = '½' if stars % 1 else ''
+    return f'{whole}{half} {stars:g}'
+
+
+def favourite_facet_values(conn, name, q='', limit=30):
+    q = (q or '').strip().lower()
+
+    if name == 'copyright':
+        counts, labels = {}, {}
+        for r in conn.execute(_FAV_UNION):
+            if not r['copyright']:
+                continue
+            counts[r['copyright']] = counts.get(r['copyright'], 0) + 1
+            labels[r['copyright']] = r['copyright_name']
+        items = sorted(counts.items(),
+                       key=lambda kv: (-kv[1], labels[kv[0]].lower()))
+        if q:
+            items = [(v, n) for v, n in items
+                     if q in v.lower() or q in labels[v].lower()]
+        return {'label': 'Series', 'total': len(counts),
+                'values': [{'value': v, 'label': labels[v], 'count': n}
+                           for v, n in items[:limit]]}
+
+    if name == 'rating':
+        counts = {}
+        for r in conn.execute(_FAV_UNION):
+            counts[r['rating']] = counts.get(r['rating'], 0) + 1
+        values = [{'value': str(h), 'label': _star_text(h / 2),
+                   'count': counts[h]}
+                  for h in range(10, -1, -1) if counts.get(h)]
+        if counts.get(None):
+            values.append({'value': 'none', 'label': 'Not rated',
+                           'count': counts[None]})
+        return {'label': 'Rating', 'total': len(values),
+                'values': values[:limit]}
+
+    if name == 'collection':
+        paths = collection_path_map(conn)
+        counts = collection_counts(conn)
+        in_favs = {r['collection_id'] for r in conn.execute(
+            'SELECT DISTINCT cm.collection_id FROM collection_members cm'
+            ' WHERE EXISTS (SELECT 1 FROM favourites f'
+            '   WHERE f.kind = cm.kind AND f.slug = cm.slug)')}
+        values = [{'value': str(i), 'label': paths.get(i, '?'),
+                   'count': counts.get(i, 0)}
+                  for i in sorted(in_favs, key=lambda i: paths.get(i, ''))]
+        # Counted over the favourites, not the whole catalogue -- every
+        # other number on this page describes the list you are looking at.
+        uncat = conn.execute(
+            'SELECT COUNT(*) FROM (' + _FAV_UNION + ') AS v WHERE NOT EXISTS'
+            ' (SELECT 1 FROM collection_members cm'
+            '  WHERE cm.kind = v.kind AND cm.slug = v.slug)').fetchone()[0]
+        if uncat:
+            values.append({'value': '', 'label': 'Uncategorised',
+                           'count': uncat})
+        if q:
+            values = [v for v in values if q in v['label'].lower()]
+        return {'label': 'Collection', 'total': len(values),
+                'values': values[:limit]}
+
+    return None
 
 
 # --- meta ------------------------------------------------------
