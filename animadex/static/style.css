@@ -630,6 +630,42 @@ body.no-sidebar .main{border-left:none}
   color:var(--muted);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
+/* uniqueness ---------------------------------------------------------- */
+/* Takes the slot the old artwork-score pill used to occupy, under the
+   artist's name. Shows the RANK rather than the raw score, because the
+   score is badly skewed and 99% of artists are crowded under 20. The
+   whole pill is the hover target for the explanation, since the number
+   is somebody's reverse engineering rather than anything the Anima
+   authors published. */
+.uniqbadge{
+  display:inline-flex;align-items:center;gap:5px;margin-top:5px;
+  position:relative;cursor:help;max-width:100%;
+  font-size:11px;font-weight:700;letter-spacing:.3px;
+  white-space:nowrap;
+  padding:2px 9px;border-radius:999px;color:var(--text);
+  background:rgba(255,255,255,.06);border:1px solid var(--line-bright);
+}
+.uniqbadge i{
+  font-style:normal;font-size:9px;letter-spacing:1px;color:var(--c3);
+}
+/* opens upward: the pill sits at the bottom of the tile */
+.uniq-pop{
+  display:none;position:absolute;bottom:calc(100% + 7px);left:0;z-index:12;
+  width:232px;padding:9px 11px;border-radius:10px;text-align:left;
+  background:rgba(7,7,14,.97);border:1px solid var(--line-bright);
+  box-shadow:0 12px 30px -8px rgba(0,0,0,.9);
+  font-weight:600;letter-spacing:0;
+}
+.uniqbadge:hover .uniq-pop,.uniqbadge:focus .uniq-pop{display:block}
+.uniq-pop b{display:block;margin-bottom:5px;font-size:10px;
+  letter-spacing:.8px;text-transform:uppercase;color:var(--c3)}
+.uniq-pop p{margin:0;font-size:11px;line-height:1.5;color:var(--text)}
+.uniq-pop span{display:block;margin-top:6px;font-size:10px;
+  line-height:1.45;color:var(--muted)}
+@media(max-width:540px){
+  .uniq-pop{width:184px}
+}
+
 /* skeleton ------------------------------------------------------------ */
 .skel{pointer-events:none;animation:none}
 .skel .thumb,.skel .sk-line{
@@ -1043,6 +1079,65 @@ body.character-page{display:block}
 #facets .cs-row:focus-within .cp-acts{opacity:1}
 /* manage-only picker: nothing to tick, so drop the column */
 .colpicker.manage .cp-check{display:none}
+
+/* ===== import leftovers dialog ==================================== */
+/* Deliberately the same shell as the collection picker, so a second
+   dialog does not read as a different product. One notch higher in the
+   stacking order, since it can open while the picker is still mounted. */
+.dangling{
+  position:fixed;inset:0;z-index:95;display:flex;
+  align-items:center;justify-content:center;padding:20px;
+}
+.dangling[hidden]{display:none}
+.dangling-bg{position:absolute;inset:0;background:rgba(4,4,10,.82);
+  backdrop-filter:blur(4px)}
+.dangling-box{
+  position:relative;display:flex;flex-direction:column;gap:12px;
+  width:min(92vw,470px);max-height:min(86vh,620px);
+  padding:20px 22px 18px;border-radius:16px;
+  background:var(--bg-soft);border:1px solid var(--line-bright);
+  box-shadow:0 30px 80px -20px rgba(0,0,0,.9);
+  animation:popin .26s cubic-bezier(.2,.7,.3,1);
+}
+.dangling-close{
+  position:absolute;top:11px;right:11px;width:30px;height:30px;
+  border-radius:9px;font-size:14px;color:#fff;cursor:pointer;
+  background:rgba(255,255,255,.06);border:1px solid var(--line-bright);
+}
+.dangling-close:hover{border-color:var(--c2)}
+.dangling-title{font-size:16px;font-weight:800;letter-spacing:.3px}
+.dangling-sub{font-size:12px;color:var(--muted);font-weight:600;
+  margin-top:-7px;padding-right:34px}
+/* the explanation is the point of the dialog, so it gets its own panel
+   rather than dissolving into small print under the list */
+.dangling-why{
+  font-size:11.5px;line-height:1.6;color:var(--muted);
+  padding:10px 12px;border-radius:11px;
+  background:var(--panel-2);border:1px solid var(--line);
+}
+.dangling-why p{margin:0}
+.dangling-why p+p{margin-top:7px}
+.dangling-why b{color:var(--text);font-weight:700}
+.dangling-list{
+  list-style:none;margin:0;padding:2px;overflow-y:auto;flex:1 1 auto;
+  min-height:52px;
+}
+.dangling-list li{
+  display:flex;align-items:baseline;gap:9px;padding:5px 9px;
+  border-radius:8px;
+}
+.dangling-list li:nth-child(odd){background:var(--panel-2)}
+.dg-name{flex:1 1 auto;font-size:13px;font-weight:600;color:var(--text);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* the tag the file actually used. Kept selectable rather than decorative:
+   it is what to search Danbooru with when the display name is ambiguous. */
+.dg-slug{
+  flex-shrink:0;max-width:46%;
+  font-family:ui-monospace,Consolas,monospace;font-size:10.5px;
+  color:var(--faint);overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.dangling-actions{display:flex;gap:8px;justify-content:flex-end}
 
 /* ===== collection badge on a tile ================================== */
 .badge-coll{position:relative;cursor:help;color:#fff}

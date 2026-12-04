@@ -58,6 +58,8 @@ def build_db(conn, csv_path: str | Path, mode: str) -> int:
             for row in csv.DictReader(f):
                 if upsert_one(conn, row, mode) is not None:
                     count += 1
+        if mode == 'artists':
+            db.refresh_uniqueness_rank(conn)
         db.set_meta(conn, f'{mode}_built_at',
                     time.strftime('%Y-%m-%d %H:%M:%S'))
     return count

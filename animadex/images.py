@@ -26,6 +26,26 @@ def _rating(row):
     return stars_from_db(row['rating'])
 
 
+def _uniqueness(row):
+    """Uniqueness for an artist tile: the raw score plus its rank.
+
+    The tile shows the RANK (`#4112`), which is what a person can read;
+    the raw score rides along because it is the authoritative value and
+    costs nothing to pass through.
+
+    Both are None for characters, which have no uniqueness data at all,
+    and for an install built from a CSV that predates the dataset -- the
+    frontend omits the badge rather than showing `#0` or `#?`.
+    """
+    keys = row.keys()
+    return {
+        'uniqueness_score': (row['uniqueness_score']
+                             if 'uniqueness_score' in keys else None),
+        'uniqueness_rank':  (row['uniqueness_rank']
+                             if 'uniqueness_rank' in keys else None),
+    }
+
+
 def thumb_path(cfg: Config, mode: str, filename: str) -> str:
     """Filesystem path to a thumbnail file."""
     base = _thumb_dir(cfg, mode)
@@ -132,6 +152,7 @@ def serialize_artist(row) -> dict:
         'img_url':   img_url(  'artists', slug, v),
         'has_image': True,
         'rating': _rating(row),
+        **_uniqueness(row),
     }
 
 
@@ -160,6 +181,7 @@ def serialize_favourite(row) -> dict:
         'favourited': True,
         'added_at': row['fav_created'],
         'rating': _rating(row),
+        **_uniqueness(row),
     }
 
 

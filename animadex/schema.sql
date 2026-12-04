@@ -44,11 +44,26 @@ CREATE TABLE IF NOT EXISTS artists (
     imgname       TEXT NOT NULL,
     thumbname     TEXT NOT NULL,
     search_blob   TEXT NOT NULL,
-    image_version INTEGER NOT NULL DEFAULT 0
+    image_version INTEGER NOT NULL DEFAULT 0,
+    -- Uniqueness: how far an artist's style sits from generic anime
+    -- aesthetics, as measured by the Anima-Style-Explorer project.
+    -- `uniqueness_score` is the raw upstream value (0-100, heavily
+    -- skewed) and is the authoritative one -- it is what sorting uses
+    -- and what a future re-derivation would work from.
+    -- `uniqueness_rank` is a display convenience derived from it at
+    -- ingest (see db.refresh_uniqueness_rank); it is never read from
+    -- the CSV and is rebuilt wholesale on every build-db.
+    uniqueness_score REAL,
+    danbooru_id      INTEGER,
+    uniqueness_rank  INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_artist_count
     ON artists(count DESC, name_lower);
 CREATE INDEX IF NOT EXISTS idx_artist_name ON artists(name_lower);
+-- No index on uniqueness_rank here: _apply_schema runs before _migrate,
+-- so on a database created before these columns existed the CREATE INDEX
+-- would fail on a column that is about to be added. _migrate creates it
+-- once the columns are certainly present, which also covers new databases.
 
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,

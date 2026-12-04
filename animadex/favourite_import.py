@@ -52,6 +52,10 @@ KIND_BY_LABEL = {
     'artist': 'artists', 'artists': 'artists',
 }
 
+# Rows that declare a folder rather than a card. Only empty folders need
+# saying; the rest are implied by the `collections` column on their cards.
+COLLECTION_LABELS = {'collection', 'collections', 'folder', 'folders'}
+
 MAX_BYTES = 5 * 1024 * 1024      # a 196-entry export is ~18 KB; be generous
 
 
@@ -120,13 +124,23 @@ def _entries_from_csv(text: str) -> list[tuple]:
                 return (row[src] or '').strip()
         return ''
 
+    # Absent from any file this build did not write, in which case every
+    # row was a heart -- which is precisely what the old files meant.
+    has_fav_col = 'favourited' in fields
+
     out = []
     for row in reader:
         if not any((v or '').strip() for v in row.values()):
             continue
+        label = col(row, 'type', 'kind').lower()
+        # A folder that holds nothing, stated purely so it survives.
+        # Every other folder is implied by the cards filed inside it.
+        if label in COLLECTION_LABELS:
+            path = col(row, 'name') or col(row, 'slug')
+            out.append((None, path, path, {'collection': True}))
+            continue
         kind, slug = classify_url(col(row, 'url'))
         if kind is None:
-            label = col(row, 'type', 'kind').lower()
             kind = KIND_BY_LABEL.get(label)
             slug = slug or col(row, 'slug')
         name = col(row, 'name')
@@ -139,6 +153,12 @@ def _entries_from_csv(text: str) -> list[tuple]:
             extra['collections'] = [c.strip()
                                     for c in col(row, 'collections').split(';')
                                     if c.strip()]
+        if has_fav_col:
+            # Only an explicit 'no' counts as no. A blank cell is likelier
+            # a hand-edit slip than a deliberate un-heart, and hearting it
+            # is the recoverable mistake.
+            extra['favourited'] = col(row, 'favourited').lower() \
+                not in ('no', 'false', '0')
         out.append((kind, slug, name, extra))
     return out
 
@@ -188,6 +208,30 @@ def parse_export(raw: bytes | str) -> list[tuple]:
     return _entries_from_txt(text)
 
 
+def _mark_unresolved(summary, name, slug, kind, reason):
+    """Record an entry the catalogue has no match for.
+
+    Two lists, because they serve two readers. `unknown_slugs` stays
+    capped at ten -- the command line prints it as one summary line. The
+    browser gets `unresolved`, which keeps every single one along with
+    the display name, because these are precisely the entries the user
+    has to go and look up; truncating the list would hide the very thing
+    they need.
+    """
+    summary['unknown'] += 1
+    if len(summary['unknown_slugs']) < 10:
+        if reason == 'unrecognised':
+            summary['unknown_slugs'].append(slug or 'unrecognised text')
+        else:
+            summary['unknown_slugs'].append(f'{slug} (not in catalogue)')
+    summary['unresolved'].append({
+        'name':   (name or '').strip() or slug or 'unrecognised text',
+        'slug':   slug or '',
+        'kind':   kind if kind in db.FAV_TABLES else '',
+        'reason': reason,
+    })
+
+
 def import_entries(conn, entries, replace=False, now=None) -> dict:
     """Heart everything in `entries`, newest first.
 
@@ -200,7 +244,8 @@ def import_entries(conn, entries, replace=False, now=None) -> dict:
     now = now or datetime.now(timezone.utc)
     summary = {'added': 0, 'existing': 0, 'duplicate': 0,
                'unknown': 0, 'unknown_slugs': [], 'total': 0,
-               'ratings': 0, 'filings': 0}
+               'ratings': 0, 'filings': 0, 'folders': 0,
+               'unresolved': []}
 
     with conn:                          # one transaction for the whole import
         if replace:
@@ -211,16 +256,24 @@ def import_entries(conn, entries, replace=False, now=None) -> dict:
             # 3-tuples are still accepted so any older caller keeps working.
             kind, slug, _name = entry[0], entry[1], entry[2]
             extra = entry[3] if len(entry) > 3 else {}
+
+            # A folder declaration: nothing to heart, but the folder has
+            # to exist afterwards even though no card names it.
+            if extra.get('collection'):
+                try:
+                    if db.resolve_collection_path(conn, slug):
+                        summary['folders'] += 1
+                except db.CollectionError:
+                    summary['unknown'] += 1
+                continue
+
             if kind not in db.FAV_TABLES or not slug:
-                summary['unknown'] += 1
-                if len(summary['unknown_slugs']) < 10:
-                    summary['unknown_slugs'].append(slug or 'unrecognised text')
+                _mark_unresolved(summary, _name, slug, kind, 'unrecognised')
                 continue
             known = resolve_slug(conn, kind, slug)
             if known is None:
-                summary['unknown'] += 1
-                if len(summary['unknown_slugs']) < 10:
-                    summary['unknown_slugs'].append(f'{slug} (not in catalogue)')
+                _mark_unresolved(summary, _name, slug, kind,
+                                 'not-in-catalogue')
                 continue
             key = (kind, known)
             if key in seen:
@@ -248,6 +301,11 @@ def import_entries(conn, entries, replace=False, now=None) -> dict:
                 if cid:
                     db.add_members(conn, cid, kind, [known])
                     summary['filings'] += 1
+
+            # Filed and/or rated but never hearted: the state above is the
+            # whole of its backup, so do not invent a heart for it.
+            if extra.get('favourited') is False:
+                continue
 
             if db.is_favourite(conn, *key):
                 summary['existing'] += 1

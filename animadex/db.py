@@ -53,13 +53,15 @@ CSV_COLUMNS = ('character', 'copyright', 'name', 'name_lower',
                'copyright_name', 'trigger', 'core_tags', 'count', 'url',
                'imgname', 'thumbname', 'search_blob')
 ARTIST_CSV_COLUMNS = ('artist', 'name', 'name_lower', 'trigger', 'count',
-                      'url', 'imgname', 'thumbname', 'search_blob')
+                      'url', 'imgname', 'thumbname', 'search_blob',
+                      'uniqueness_score', 'danbooru_id')
 
 _CHAR_RESULT = ('character', 'copyright', 'name', 'copyright_name',
                 'trigger', 'core_tags', 'count', 'url',
                 'imgname', 'thumbname', 'image_version')
 _ARTIST_RESULT = ('artist', 'name', 'trigger', 'count', 'url',
-                  'imgname', 'thumbname', 'image_version')
+                  'imgname', 'thumbname', 'image_version',
+                  'uniqueness_score', 'danbooru_id', 'uniqueness_rank')
 
 
 _SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
@@ -162,7 +164,47 @@ def parse_artist_row(row: dict) -> dict | None:
         'imgname': stem + '.png',
         'thumbname': stem + '.webp',
         'search_blob': ' '.join((artist, trigger)).lower(),
+        # Both optional: a CSV predating the uniqueness dataset simply
+        # omits the columns, and the app carries on without the badge.
+        'uniqueness_score': _number(row.get('uniqueness_score'), float),
+        'danbooru_id': _number(row.get('danbooru_id'), int),
     }
+
+
+def _number(value, cast):
+    """CSV cells arrive as strings; blank or junk becomes None so the
+    column reads as 'no data' rather than as a misleading zero."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return None
+    try:
+        return cast(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def refresh_uniqueness_rank(conn) -> int:
+    """Recompute `uniqueness_rank` from the raw scores. Returns how many
+    artists were ranked.
+
+    The rank is a display derivative, not data: artists are ordered by
+    score descending, and ties -- which are the overwhelming majority,
+    ~99% of the set shares a score with someone -- are broken by post
+    count descending, so the better-evidenced artist of a tied pair
+    comes first. A final ordering on the slug keeps the result stable
+    across rebuilds. Artists with no score are left NULL and sort last.
+    """
+    slugs = [r[0] for r in conn.execute(
+        'SELECT artist FROM artists WHERE uniqueness_score IS NOT NULL '
+        'ORDER BY uniqueness_score DESC, count DESC, artist')]
+    conn.executemany('UPDATE artists SET uniqueness_rank = ? WHERE artist = ?',
+                     [(i + 1, s) for i, s in enumerate(slugs)])
+    conn.execute('UPDATE artists SET uniqueness_rank = NULL '
+                 'WHERE uniqueness_score IS NULL')
+    return len(slugs)
 
 
 def upsert_statement(table: str, columns: tuple, key_col: str) -> str:
@@ -188,6 +230,19 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if 'image_version' not in artist_cols:
         conn.execute('ALTER TABLE artists ADD COLUMN '
                      'image_version INTEGER NOT NULL DEFAULT 0')
+    # Added with the uniqueness dataset. Nullable with no default: an
+    # artist ingested from an older CSV genuinely has no rank, which is
+    # a different state from rank 1.
+    for col, decl in (('uniqueness_score', 'REAL'),
+                      ('danbooru_id', 'INTEGER'),
+                      ('uniqueness_rank', 'INTEGER')):
+        if col not in artist_cols:
+            conn.execute(f'ALTER TABLE artists ADD COLUMN {col} {decl}')
+    # Unconditional: by now the column exists whether the table was just
+    # created or just migrated, and IF NOT EXISTS makes it a no-op when
+    # it is already there.
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_artist_uniqueness '
+                 'ON artists(uniqueness_rank)')
 
 
 def _apply_schema(conn: sqlite3.Connection) -> None:
@@ -372,6 +427,8 @@ def search_artists(conn, q='', sort='count', filters=None,
         order, sort_params = 'name_lower', []
     elif sort == 'rating':
         order, sort_params = RATING_ORDER, []
+    elif sort == 'uniqueness':
+        order, sort_params = UNIQUENESS_ORDER, []
     else:
         order, sort_params = 'count DESC, name_lower', []
     rows = conn.execute(
@@ -501,7 +558,13 @@ FAV_TABLES = {
 # One row per favourited entry, drawn from whichever table owns it, in a
 # shape the gallery serializers already understand. Characters have no
 # columns so both halves of the UNION line up.
-_FAV_UNION = """
+# One union, two uses. With `src` = 'favourites' it is your hearted
+# list; with 'collection_members' it is everything filed in a folder,
+# which is a wider set -- a card can live in a collection without ever
+# being hearted. The backup needs both, so the filter table is the only
+# thing that varies. (`fav_created` still reads `favourites` in either
+# case, which is right: a filed-but-unhearted card has no heart date.)
+_ENTITY_UNION = """
   SELECT 'characters' AS kind, character AS slug, name, name_lower,
          trigger, count, url, core_tags, copyright,
          copyright_name, image_version, search_blob,
@@ -510,10 +573,11 @@ _FAV_UNION = """
              AND f.slug = characters.character) AS fav_created,
          (SELECT r.value FROM ratings r
            WHERE r.kind = 'characters'
-             AND r.slug = characters.character) AS rating
+             AND r.slug = characters.character) AS rating,
+         NULL AS uniqueness_score, NULL AS uniqueness_rank
     FROM characters
    WHERE character IN
-         (SELECT slug FROM favourites WHERE kind = 'characters')
+         (SELECT slug FROM {src} WHERE kind = 'characters')
   UNION ALL
   SELECT 'artists' AS kind, artist AS slug, name, name_lower,
          trigger, count, url, '' AS core_tags, '' AS copyright,
@@ -523,11 +587,18 @@ _FAV_UNION = """
              AND f.slug = artists.artist) AS fav_created,
          (SELECT r.value FROM ratings r
            WHERE r.kind = 'artists'
-             AND r.slug = artists.artist) AS rating
+             AND r.slug = artists.artist) AS rating,
+         uniqueness_score, uniqueness_rank
     FROM artists
    WHERE artist IN
-         (SELECT slug FROM favourites WHERE kind = 'artists')
+         (SELECT slug FROM {src} WHERE kind = 'artists')
 """
+
+
+def _entity_union(src='favourites'):
+    """Instantiate the union above. `.replace` rather than `.format`
+    because the SQL is full of `%` wildcards built elsewhere."""
+    return _ENTITY_UNION.replace('{src}', src)
 
 
 def favourite_kinds(conn):
@@ -683,7 +754,7 @@ def search_favourites(conn, q='', sort='recent', filters=None,
     wsql = (' WHERE ' + ' AND '.join(where)) if where else ''
 
     total = conn.execute(
-        'SELECT COUNT(*) FROM (' + _FAV_UNION + ') AS v' + wsql,
+        'SELECT COUNT(*) FROM (' + _entity_union() + ') AS v' + wsql,
         params).fetchone()[0]
 
     if sort == 'az':
@@ -698,7 +769,7 @@ def search_favourites(conn, q='', sort='recent', filters=None,
         order, sort_params = 'fav_created DESC, name_lower', []
 
     rows = conn.execute(
-        f'SELECT * FROM ({_FAV_UNION}) AS v{wsql} '
+        f'SELECT * FROM ({_entity_union()}) AS v{wsql} '
         f'ORDER BY {order} LIMIT ? OFFSET ?',
         params + sort_params + [page_size, (page - 1) * page_size]).fetchall()
     return total, rows
@@ -712,13 +783,25 @@ def clear_favourites(conn):
 def list_favourites(conn, kind=None):
     """Every favourite with enough detail to export it. Used by the
     backup download, which wants the whole list rather than a page."""
-    sql = 'SELECT * FROM (' + _FAV_UNION + ')'
+    sql = 'SELECT * FROM (' + _entity_union() + ')'
     params: list = []
     if kind:
         sql += ' WHERE kind = ?'
         params.append(kind)
     sql += ' ORDER BY kind, name_lower'
     return conn.execute(sql, params).fetchall()
+
+
+def list_filed(conn):
+    """Every card filed in at least one collection, hearted or not.
+
+    Wider than list_favourites, and the backup needs the wider set: a
+    card that lives in a folder but was never hearted is just as much
+    yours, and exporting hearts alone would drop its filing on restore.
+    """
+    return conn.execute(
+        'SELECT * FROM (' + _entity_union('collection_members') + ')'
+        ' ORDER BY kind, name_lower').fetchall()
 
 
 # --- ratings ---------------------------------------------------
@@ -814,6 +897,11 @@ def _rating_select(kind):
 # Unrated entries sort last rather than tying with 0 stars, which is why
 # the COALESCE uses -1 and not 0.
 RATING_ORDER = 'COALESCE(rating, -1) DESC, name_lower'
+# Artists only -- characters have no uniqueness data. The rank column
+# already encodes the tie-break, so ordering by it is enough; the IS NULL
+# term pushes unranked artists to the end instead of the front, matching
+# how unrated cards behave under the rating sort.
+UNIQUENESS_ORDER = 'uniqueness_rank IS NULL, uniqueness_rank'
 
 
 # --- collections ------------------------------------------------
@@ -1162,7 +1250,8 @@ _COLL_UNION = """
            AND r.slug = characters.character) AS rating,
          (SELECT COUNT(*) FROM collection_members cm
            WHERE cm.kind = 'characters'
-             AND cm.slug = characters.character) AS n_colls
+             AND cm.slug = characters.character) AS n_colls,
+         NULL AS uniqueness_score, NULL AS uniqueness_rank
     FROM characters
    WHERE {where_c}
   UNION ALL
@@ -1174,7 +1263,8 @@ _COLL_UNION = """
            AND r.slug = artists.artist) AS rating,
          (SELECT COUNT(*) FROM collection_members cm
            WHERE cm.kind = 'artists'
-             AND cm.slug = artists.artist) AS n_colls
+             AND cm.slug = artists.artist) AS n_colls,
+         uniqueness_score, uniqueness_rank
     FROM artists
    WHERE {where_a}
 """
@@ -1246,6 +1336,8 @@ def search_collections(conn, q='', sort='count', filters=None,
         order, sort_params = 'name_lower', []
     elif sort == 'rating':
         order, sort_params = RATING_ORDER, []
+    elif sort == 'uniqueness':
+        order, sort_params = UNIQUENESS_ORDER, []
     elif sort == 'random':
         order, sort_params = SHUFFLE_ORDER, [_seed(seed)]
     else:
@@ -1296,7 +1388,7 @@ def favourite_facet_values(conn, name, q='', limit=30):
 
     if name == 'copyright':
         counts, labels = {}, {}
-        for r in conn.execute(_FAV_UNION):
+        for r in conn.execute(_entity_union()):
             if not r['copyright']:
                 continue
             counts[r['copyright']] = counts.get(r['copyright'], 0) + 1
@@ -1312,7 +1404,7 @@ def favourite_facet_values(conn, name, q='', limit=30):
 
     if name == 'rating':
         counts = {}
-        for r in conn.execute(_FAV_UNION):
+        for r in conn.execute(_entity_union()):
             counts[r['rating']] = counts.get(r['rating'], 0) + 1
         values = [{'value': str(h), 'label': _star_text(h / 2),
                    'count': counts[h]}
@@ -1336,7 +1428,7 @@ def favourite_facet_values(conn, name, q='', limit=30):
         # Counted over the favourites, not the whole catalogue -- every
         # other number on this page describes the list you are looking at.
         uncat = conn.execute(
-            'SELECT COUNT(*) FROM (' + _FAV_UNION + ') AS v WHERE NOT EXISTS'
+            'SELECT COUNT(*) FROM (' + _entity_union() + ') AS v WHERE NOT EXISTS'
             ' (SELECT 1 FROM collection_members cm'
             '  WHERE cm.kind = v.kind AND cm.slug = v.slug)').fetchone()[0]
         if uncat:

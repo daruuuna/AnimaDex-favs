@@ -719,7 +719,28 @@ function tileHTML(c){
         <button class="copybtn" data-copy="trigger">
           <span class="ic">⧉</span> Copy @artist</button>
       </div>`;
-    meta = `<div class="name" title="${esc(c.name)}">${esc(c.name)}</div>`;
+    // Style distinctiveness, in the slot the old artwork score used to
+    // occupy. The tile shows the RANK rather than the raw score: the
+    // score is badly skewed -- 99% of artists sit under 20 out of 100
+    // and only ten ever clear 50 -- so `#4112` out of the recognised set
+    // reads far better than `1.59`. Ties are broken by post count, so of
+    // two equally-scored artists the better-evidenced one comes first.
+    const uniqBadge = c.uniqueness_rank != null
+      ? `<span class="uniqbadge" tabindex="0"><i>Uniqueness</i> ` +
+        `#${c.uniqueness_rank}` +
+          `<span class="uniq-pop"><b>Uniqueness #${c.uniqueness_rank}</b>` +
+            `<p>Sorting by post count only reveals mainstream popularity.` +
+              ` Uniqueness highlights the hidden gems: distinct,` +
+              ` unconventional styles with expressive line work,` +
+              ` rendering and palette identity that stand out from` +
+              ` generic anime aesthetics.</p>` +
+            `<span>Raw score ${esc(String(c.uniqueness_score))} — measured` +
+              ` against the other Anima-recognised artists, so it is a` +
+              ` relative ranking rather than an absolute quality mark.</span>` +
+          `</span></span>`
+      : '';
+    meta = `<div class="name" title="${esc(c.name)}">${esc(c.name)}</div>
+      ${uniqBadge}`;
   } else {
     const tags = c.tags.map(t => `<span class="tag">${esc(t)}</span>`)
                        .join('');
@@ -833,6 +854,11 @@ function syncURL(page, push){
 
 /* Sort options are per-view: "Recently Added" only exists for Favourites,
    so a sort carried over from another view falls back to Image Count. */
+/* Uniqueness exists for artists only, so the sort is offered on the
+   Artists page and on Collections -- where characters, having no rank,
+   sink to the bottom rather than pretending to be unrankable. */
+const UNIQ_MODES = new Set(['artists', 'collections']);
+
 function syncSortControls(){
   if (state.sort === 'recent' && state.mode !== 'favourites')
     state.sort = 'count';
@@ -846,6 +872,10 @@ function syncSortControls(){
     state.mode !== 'favourites';
   sortEl.querySelector('[data-sort="rating"]').hidden =
     state.mode === 'copyrights';
+  if (state.sort === 'uniqueness' && !UNIQ_MODES.has(state.mode))
+    state.sort = 'count';
+  sortEl.querySelector('[data-sort="uniqueness"]').hidden =
+    !UNIQ_MODES.has(state.mode);
   sortEl.querySelectorAll('button').forEach(b =>
     b.classList.toggle('on', b.dataset.sort === state.sort));
 }
@@ -858,7 +888,8 @@ function applyURL(){
   state.q = p.get('q') || '';
   const sortParam = p.get('sort');
   state.sort = (sortParam === 'az' || sortParam === 'random'
-                || sortParam === 'recent' || sortParam === 'rating')
+                || sortParam === 'recent' || sortParam === 'rating'
+                || sortParam === 'uniqueness')
     ? sortParam : 'count';
   const seedParam = parseInt(p.get('seed'), 10);
   state.seed = (state.sort === 'random' && seedParam > 0) ? seedParam : null;
@@ -1311,14 +1342,87 @@ favImportGo.addEventListener('click', async () => {
     favImportStatus.textContent = bits.join(', ') + '.';
     toast('Imported ' + data.added + ' favourite' +
           (data.added === 1 ? '' : 's'));
-    if (data.unknown && data.unknown_slugs && data.unknown_slugs.length)
-      console.warn('Favourites not imported:', data.unknown_slugs.join(', '));
+    // Hand the leftovers to the user rather than logging them: a tag the
+    // catalogue no longer holds is usually a rename, not a lost artist.
+    showDangling(data.unresolved, data.filename);
   } catch (err){
     favImportStatus.textContent = 'Import failed — ' + err.message;
   } finally {
     favImportGo.disabled = false;
   }
 });
+
+
+/* ----- what an import could not place ------------------------------ */
+/* A favourites list written against an older dataset can name a tag this
+   catalogue no longer holds -- typically a slave tag whose master is the
+   entry Anima actually knows. Dropping those into a console line loses a
+   favourite the user still cares about, so show the list, say why, and
+   let it be saved for looking up later. */
+let danglingList = [];
+let danglingFile = '';
+
+function closeDangling(){ $('#dangling').hidden = true; }
+
+function showDangling(entries, filename){
+  danglingList = entries || [];
+  danglingFile = filename || '';
+  if (!danglingList.length){ closeDangling(); return; }
+  const n = danglingList.length;
+  $('#dangling-sub').textContent =
+    `${n} ${n === 1 ? 'entry' : 'entries'} from ${danglingFile || 'that file'}`
+    + ' matched no card here.';
+  $('#dangling-list').innerHTML = danglingList.map(e =>
+    `<li><span class="dg-name">${esc(e.name)}</span>`
+    + (e.slug ? `<code class="dg-slug" title="the tag your file used">` +
+               `${esc(e.slug)}</code>` : '')
+    + '</li>').join('');
+  $('#dangling').hidden = false;
+  $('#dangling-save').focus();
+}
+
+/* Plain text rather than CSV: the point is a list to read on a second
+   monitor while Danbooru is open in a browser tab, not something to
+   re-import. The old tag rides along because that is what to search for
+   if the display name proves ambiguous. */
+function danglingText(){
+  const stamp = new Date().toISOString().slice(0, 10);
+  const L = [
+    'AnimaDex -- favourites left out of an import',
+    'Saved ' + stamp + (danglingFile ? '   (from ' + danglingFile + ')' : ''),
+    '',
+    'These tags were in the exported list but match no card in this',
+    'AnimaDex catalogue. That rarely means Anima has forgotten the',
+    'artist: an export may have recorded a slave tag, one Danbooru',
+    'keeps secondary to a master tag, and this catalogue lists only',
+    'the master.',
+    '',
+    'To recover one:',
+    '  1. Look the name up on https://danbooru.donmai.us/artists',
+    '  2. Note the artist tag it uses now.',
+    '  3. Search AnimaDex for that corrected name and favourite it again.',
+    '',
+  ];
+  danglingList.forEach(e =>
+    L.push('  ' + e.name + (e.slug ? '   --   ' + e.slug : '')));
+  return { stamp, body: L.join('\n') + '\n' };
+}
+
+function saveDangling(){
+  const { stamp, body } = danglingText();
+  if (typeof URL.createObjectURL !== 'function') return;   // no Blob support
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(
+    new Blob([body], { type: 'text/plain;charset=utf-8' }));
+  a.download = 'animadex-unmatched-' + stamp + '.txt';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+$('#dangling-save').addEventListener('click', saveDangling);
+document.querySelectorAll('#dangling [data-dangleclose]')
+        .forEach(b => b.addEventListener('click', closeDangling));
 
 // facet checkboxes (delegated)
 facetsEl.addEventListener('change', e => {
@@ -1457,6 +1561,11 @@ $('#colpicker-newname').addEventListener('keydown', e => {
 });
 
 document.addEventListener('keydown', e => {
+  // this dialog sits above the collection picker, so it closes first
+  if (e.key === 'Escape' && !$('#dangling').hidden){
+    closeDangling();
+    return;
+  }
   if (e.key === 'Escape' && !$('#colpicker').hidden){
     closeCollections();
     return;

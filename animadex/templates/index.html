@@ -72,6 +72,9 @@
       <button data-sort="az">A–Z</button>
       <button data-sort="rating" title="Unrated entries sort last"
               hidden>★ Rating</button>
+      <button data-sort="uniqueness" hidden
+              title="How far an artist's style sits from generic anime aesthetics; ties broken by post count. Unranked entries sort last."
+              >◆ Uniqueness</button>
       <button data-sort="recent" hidden>Recently Added</button>
       <button data-sort="random" title="Click again to reshuffle">⚄ Random</button>
     </div>
@@ -206,6 +209,38 @@
       <p class="colpicker-hint">Ticking a folder files the card there.
         Anything inside a folder also counts as being in it. Deleting a
         folder moves its contents up a level.</p>
+    </div>
+  </div>
+
+  <!-- Cards an imported list named that this catalogue has no match for.
+       Usually a slave tag rather than a forgotten artist, so the names are
+       worth keeping: the dialog exists to hand them over, not to scold.
+       Opens only when an import actually left something behind. -->
+  <div id="dangling" class="dangling" hidden>
+    <div class="dangling-bg" data-dangleclose></div>
+    <div class="dangling-box" role="dialog" aria-modal="true"
+         aria-labelledby="dangling-title">
+      <button class="dangling-close" data-dangleclose
+              title="Close (Esc)">✕</button>
+      <h2 id="dangling-title" class="dangling-title">Left out of the import</h2>
+      <p id="dangling-sub" class="dangling-sub"></p>
+      <div class="dangling-why">
+        <p>Their tags were in your file but match no card here. That rarely
+          means Anima has forgotten the artist: an export may have recorded
+          a <b>slave tag</b>, one Danbooru keeps secondary to a master tag,
+          and this catalogue lists only the master.</p>
+        <p>To recover one, look the name up on <b>Danbooru</b>, note the
+          artist tag it uses now, then search AnimaDex for that corrected
+          name and favourite it again.</p>
+      </div>
+      <ul id="dangling-list" class="dangling-list"></ul>
+      <div class="dangling-actions">
+        <button id="dangling-save" type="button"
+                class="favbar-btn primary" title="Download this list as a text file">
+          ⤓ Save as text</button>
+        <button id="dangling-done" type="button" class="favbar-btn"
+                data-dangleclose>Done</button>
+      </div>
     </div>
   </div>
 
