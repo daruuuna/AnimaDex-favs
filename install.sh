@@ -63,22 +63,25 @@ fi
 # --- 5. data dir + schema ---
 python -m animadex db-init
 
-# --- 6. seed samples (only on the first run, only if data dir is empty) ---
+# --- 6. seed the bundled dataset (first run only, if data dir is empty) ---
+# dataset/ holds the committed CSVs and the starter thumbnails, so a
+# clone installs into a populated gallery with no network fetch and no
+# export token. Delete <data_dir>/.seeded and re-run to seed again.
 DATA_DIR="$(python -c 'from animadex.config import load; print(load().paths.data_dir)')"
-if [ -d "samples" ] && [ ! -e "${DATA_DIR}/.seeded" ]; then
+if [ -d "dataset" ] && [ ! -e "${DATA_DIR}/.seeded" ]; then
     echo ""
-    echo "==> Seeding ${DATA_DIR} from samples/ (one-time)"
+    echo "==> Seeding ${DATA_DIR} from dataset/ (one-time)"
     mkdir -p "${DATA_DIR}/characters/thumbs" \
              "${DATA_DIR}/artists/thumbs" \
              "${DATA_DIR}/copyrights/thumbs"
-    cp -r samples/images/characters/thumbs/* \
+    cp -r dataset/images/characters/thumbs/* \
           "${DATA_DIR}/characters/thumbs/" 2>/dev/null || true
-    cp -r samples/images/artists/thumbs/* \
+    cp -r dataset/images/artists/thumbs/* \
           "${DATA_DIR}/artists/thumbs/" 2>/dev/null || true
-    cp -r samples/images/copyrights/thumbs/* \
+    cp -r dataset/images/copyrights/thumbs/* \
           "${DATA_DIR}/copyrights/thumbs/" 2>/dev/null || true
-    python -m animadex build-db samples/characters.csv --mode characters
-    python -m animadex build-db samples/artists.csv    --mode artists
+    python -m animadex build-db dataset/characters.csv --mode characters
+    python -m animadex build-db dataset/artists.csv    --mode artists
     touch "${DATA_DIR}/.seeded"
 fi
 

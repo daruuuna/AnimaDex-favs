@@ -44,7 +44,7 @@ Built around three datasets:
 ```bash
 git clone https://github.com/daruuuna/AnimaDex-favs
 cd AnimaDex
-./install.sh       # creates .venv, installs deps, seeds samples
+./install.sh       # creates .venv, installs deps, builds the database
 ./run.sh           # serves on http://127.0.0.1:5000
 ```
 
@@ -57,10 +57,15 @@ install.bat
 run.bat
 ```
 
-On first run the installer copies a small sample bundle (~20
-characters, ~10 artists, thumbnails only) into your configured
-`data_dir` so the gallery isn't empty. Bring your own CSV + images to
-fill it out -- see `docs/data-format.md`.
+On first run the installer builds the database from the CSVs committed
+in `dataset/` -- 36,492 characters and 42,509 artists -- and copies the
+starter thumbnails into your configured `data_dir`. No network access
+and no account are needed: the catalogue ships with the repo.
+
+Only a few dozen images ship that way, so most tiles render without a
+preview until you supply your own -- see `docs/pipeline.md` for
+generating them, and `docs/data-format.md` if you want to swap in a
+different CSV.
 
 ### Clone the public dataset
 
@@ -262,7 +267,7 @@ scripts/                 Standalone scripts (not on the Python path)
   generate_dataset.py    ComfyUI driver -- replace with your own
   clean_explicit_tags.py CSV tag-pruning helper
 
-samples/                 Tiny seed CSVs + thumbnails (committed)
+dataset/                 Catalogue CSVs + starter thumbnails (committed)
 docs/                    Configuration, favourites, collections, pipeline
 ```
 

@@ -58,19 +58,22 @@ if not exist config.toml (
 REM --- 5. data dir + schema ---
 python -m animadex db-init
 
-REM --- 6. seed samples (only on the first run, only if data dir is empty) ---
+REM --- 6. seed the bundled dataset (first run only, if data dir is empty) ---
+REM dataset\ holds the committed CSVs and the starter thumbnails, so a
+REM clone installs into a populated gallery with no network fetch and no
+REM export token. Delete <data_dir>\.seeded and re-run to seed again.
 for /f "delims=" %%d in ('python -c "from animadex.config import load; print(load().paths.data_dir)"') do set DATA_DIR=%%d
-if exist samples if not exist "!DATA_DIR!\.seeded" (
+if exist dataset if not exist "!DATA_DIR!\.seeded" (
     echo.
-    echo ==^> Seeding !DATA_DIR! from samples\ (one-time^)
+    echo ==^> Seeding !DATA_DIR! from dataset\ (one-time^)
     if not exist "!DATA_DIR!\characters\thumbs"  mkdir "!DATA_DIR!\characters\thumbs"
     if not exist "!DATA_DIR!\artists\thumbs"     mkdir "!DATA_DIR!\artists\thumbs"
     if not exist "!DATA_DIR!\copyrights\thumbs"  mkdir "!DATA_DIR!\copyrights\thumbs"
-    if exist samples\images\characters\thumbs\*  xcopy /Y /Q samples\images\characters\thumbs\*  "!DATA_DIR!\characters\thumbs\" >nul
-    if exist samples\images\artists\thumbs\*     xcopy /Y /Q samples\images\artists\thumbs\*     "!DATA_DIR!\artists\thumbs\" >nul
-    if exist samples\images\copyrights\thumbs\*  xcopy /Y /Q samples\images\copyrights\thumbs\*  "!DATA_DIR!\copyrights\thumbs\" >nul
-    python -m animadex build-db samples\characters.csv --mode characters
-    python -m animadex build-db samples\artists.csv    --mode artists
+    if exist dataset\images\characters\thumbs\*  xcopy /Y /Q dataset\images\characters\thumbs\*  "!DATA_DIR!\characters\thumbs\" >nul
+    if exist dataset\images\artists\thumbs\*     xcopy /Y /Q dataset\images\artists\thumbs\*     "!DATA_DIR!\artists\thumbs\" >nul
+    if exist dataset\images\copyrights\thumbs\*  xcopy /Y /Q dataset\images\copyrights\thumbs\*  "!DATA_DIR!\copyrights\thumbs\" >nul
+    python -m animadex build-db dataset\characters.csv --mode characters
+    python -m animadex build-db dataset\artists.csv    --mode artists
     echo. > "!DATA_DIR!\.seeded"
 )
 
