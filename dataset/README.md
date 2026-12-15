@@ -121,7 +121,9 @@ Artists have no families, so nothing of this appears on that page.
 ## Provenance
 
 Neither list came from Anima's authors, who have not published a vocabulary
-for the model as of December 2026. Both are reconstructions.
+for the model as of December 2026. Both are reconstructions, generated
+from the sources below rather than hand-edited — so a correction belongs
+upstream, not in a text editor pointed at a CSV.
 
 **Artists** come from the [third-party **Anima-Style-Explorer** project](https://github.com/ThetaCursed/Anima-Style-Explorer),
 which probed the model to determine which Danbooru artist tags actually
@@ -177,20 +179,6 @@ that is a very thin covering, so most tiles render without a preview and
 the gallery's "View full" link will 404 until you generate or drop in
 your own. These thumbnails are remnants from upstream. See
 `docs/pipeline.md`.
-
-## Rebuilding
-
-The generators live in the directory above this repository, alongside the
-raw source files they read:
-
-```
-build_artists_csv.py       data.js                                    -> artists.csv
-build_characters_csv.py    Danbooru snapshot + appearance dataset     -> characters.csv
-verify_characters.py       30 assertions against both sources
-```
-
-Each is self-documenting: the decisions above are recorded in its
-docstring, so the file can be regenerated rather than hand-edited.
 
 ## Re-seeding
 
