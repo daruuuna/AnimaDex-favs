@@ -50,14 +50,14 @@ _TRAIT_FACETS = ('hair_color', 'hair_length', 'eye_color', 'gender')
 _HAIR_LENGTH_RANK = {t: i for i, t in enumerate(HAIR_LENGTH_ORDER)}
 
 CSV_COLUMNS = ('character', 'copyright', 'name', 'name_lower',
-               'copyright_name', 'trigger', 'core_tags', 'count', 'url',
-               'imgname', 'thumbname', 'search_blob')
+               'copyright_name', 'trigger', 'core_tags', 'base_character',
+               'count', 'url', 'imgname', 'thumbname', 'search_blob')
 ARTIST_CSV_COLUMNS = ('artist', 'name', 'name_lower', 'trigger', 'count',
                       'url', 'imgname', 'thumbname', 'search_blob',
                       'uniqueness_score', 'danbooru_id')
 
 _CHAR_RESULT = ('character', 'copyright', 'name', 'copyright_name',
-                'trigger', 'core_tags', 'count', 'url',
+                'trigger', 'core_tags', 'base_character', 'count', 'url',
                 'imgname', 'thumbname', 'image_version')
 _ARTIST_RESULT = ('artist', 'name', 'trigger', 'count', 'url',
                   'imgname', 'thumbname', 'image_version',
@@ -132,6 +132,9 @@ def parse_character_row(row: dict) -> tuple[dict, list] | None:
         'copyright_name': copyright_name,
         'trigger': trigger,
         'core_tags': core,
+        # A CSV predating the column simply omits it, which reads as
+        # "standalone" -- the correct fallback, not a missing value.
+        'base_character': (row.get('base_character') or '').strip(),
         'count': count,
         'url': (row.get('url') or '').strip(),
         'imgname': stem + '.png',
@@ -226,6 +229,14 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if 'image_version' not in char_cols:
         conn.execute('ALTER TABLE characters ADD COLUMN '
                      'image_version INTEGER NOT NULL DEFAULT 0')
+    # Added with the rebuilt character dataset. NOT NULL with a '' default
+    # rather than nullable: a character from an older CSV really is
+    # ungrouped, and the frontend should not have to branch on NULL.
+    if 'base_character' not in char_cols:
+        conn.execute("ALTER TABLE characters ADD COLUMN "
+                     "base_character TEXT NOT NULL DEFAULT ''")
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_char_base '
+                 'ON characters(base_character)')
     artist_cols = {r[1] for r in conn.execute('PRAGMA table_info(artists)')}
     if 'image_version' not in artist_cols:
         conn.execute('ALTER TABLE artists ADD COLUMN '
@@ -238,6 +249,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
                       ('uniqueness_rank', 'INTEGER')):
         if col not in artist_cols:
             conn.execute(f'ALTER TABLE artists ADD COLUMN {col} {decl}')
+    # A folder's scratchpad. NOT NULL with a '' default so the tree never
+    # has to distinguish "no note" from an empty one.
+    coll_cols = {r[1] for r in conn.execute('PRAGMA table_info(collections)')}
+    if 'note' not in coll_cols:
+        conn.execute("ALTER TABLE collections ADD COLUMN "
+                     "note TEXT NOT NULL DEFAULT ''")
     # Unconditional: by now the column exists whether the table was just
     # created or just migrated, and IF NOT EXISTS makes it a no-op when
     # it is already there.
@@ -396,7 +413,9 @@ def search_characters(conn, q='', sort='count', filters=None,
         order, sort_params = 'count DESC, name_lower', []
     rows = conn.execute(
         f'SELECT {",".join(_CHAR_RESULT)},'
-        f'{_rating_select("characters")} FROM characters{wsql} '
+        f'{_rating_select("characters")},'
+        f'{_note_select("characters")},'
+        f'{_variant_select()} FROM characters{wsql} '
         f'ORDER BY {order} LIMIT ? OFFSET ?',
         params + sort_params + [page_size,
                                  (page - 1) * page_size]).fetchall()
@@ -433,7 +452,8 @@ def search_artists(conn, q='', sort='count', filters=None,
         order, sort_params = 'count DESC, name_lower', []
     rows = conn.execute(
         f'SELECT {",".join(_ARTIST_RESULT)},'
-        f'{_rating_select("artists")} FROM artists{wsql} '
+        f'{_rating_select("artists")},'
+        f'{_note_select("artists")} FROM artists{wsql} '
         f'ORDER BY {order} LIMIT ? OFFSET ?',
         params + sort_params + [page_size,
                                  (page - 1) * page_size]).fetchall()
@@ -558,6 +578,35 @@ FAV_TABLES = {
 # One row per favourited entry, drawn from whichever table owns it, in a
 # shape the gallery serializers already understand. Characters have no
 # columns so both halves of the UNION line up.
+def _variant_select():
+    """SELECT-list fragment exposing variant grouping on character rows.
+
+    Because a group head stores its own tag in `base_character`, that one
+    column identifies the whole group: every member, head included, holds
+    the same value. So the group size is a single indexed COUNT and no
+    recursive walk is needed.
+
+    `n_variants` is deliberately *others in the group*, not total members.
+    A head with 121 costumes and one of those costumes both therefore show
+    the same `121`, which is what lets one badge mean one thing whichever
+    card you are looking at. Standalone characters hold '' in the column,
+    and would otherwise COUNT every other standalone row as a relation --
+    hence the CASE guard rather than a bare subquery.
+
+    `base_name` is NULL when the base is not in the catalogue, which is
+    true of eleven variants whose base fell below the inclusion floor. The
+    relationship is real but unclickable, so the frontend renders it as
+    text rather than a dead link.
+    """
+    return (
+        "CASE WHEN characters.base_character <> '' THEN"
+        " (SELECT COUNT(*) FROM characters g"
+        "   WHERE g.base_character = characters.base_character) - 1"
+        " ELSE 0 END AS n_variants,"
+        " (SELECT b.name FROM characters b"
+        "   WHERE b.character = characters.base_character) AS base_name")
+
+
 # One union, two uses. With `src` = 'favourites' it is your hearted
 # list; with 'collection_members' it is everything filed in a folder,
 # which is a wider set -- a card can live in a collection without ever
@@ -568,12 +617,16 @@ _ENTITY_UNION = """
   SELECT 'characters' AS kind, character AS slug, name, name_lower,
          trigger, count, url, core_tags, copyright,
          copyright_name, image_version, search_blob,
+         base_character,
          (SELECT f.created_at FROM favourites f
            WHERE f.kind = 'characters'
              AND f.slug = characters.character) AS fav_created,
          (SELECT r.value FROM ratings r
            WHERE r.kind = 'characters'
              AND r.slug = characters.character) AS rating,
+         (SELECT n.text FROM notes n WHERE n.kind = 'characters'
+           AND n.slug = characters.character) AS note,
+         {variants},
          NULL AS uniqueness_score, NULL AS uniqueness_rank
     FROM characters
    WHERE character IN
@@ -582,12 +635,16 @@ _ENTITY_UNION = """
   SELECT 'artists' AS kind, artist AS slug, name, name_lower,
          trigger, count, url, '' AS core_tags, '' AS copyright,
          '' AS copyright_name, image_version, search_blob,
+         '' AS base_character,
          (SELECT f.created_at FROM favourites f
            WHERE f.kind = 'artists'
              AND f.slug = artists.artist) AS fav_created,
          (SELECT r.value FROM ratings r
            WHERE r.kind = 'artists'
              AND r.slug = artists.artist) AS rating,
+         (SELECT n.text FROM notes n WHERE n.kind = 'artists'
+           AND n.slug = artists.artist) AS note,
+         {no_variants},
          uniqueness_score, uniqueness_rank
     FROM artists
    WHERE artist IN
@@ -598,7 +655,9 @@ _ENTITY_UNION = """
 def _entity_union(src='favourites'):
     """Instantiate the union above. `.replace` rather than `.format`
     because the SQL is full of `%` wildcards built elsewhere."""
-    return _ENTITY_UNION.replace('{src}', src)
+    return (_ENTITY_UNION.replace('{src}', src)
+            .replace('{variants}', _variant_select())
+            .replace('{no_variants}', '0 AS n_variants, NULL AS base_name'))
 
 
 def favourite_kinds(conn):
@@ -792,15 +851,31 @@ def list_favourites(conn, kind=None):
     return conn.execute(sql, params).fetchall()
 
 
-def list_filed(conn):
-    """Every card filed in at least one collection, hearted or not.
+# Every card carrying personal state of ANY kind, as (kind, slug).
+#
+# The backup's row set has to be this rather than "the things you hearted",
+# because a heart is not the only thing worth restoring: a filing, a rating
+# and a note are each personal state in exactly the same way, and a card
+# holding only one of them would otherwise come back empty. Ratings in
+# particular used to be missed this way -- a card rated but never hearted
+# was simply absent from its own backup.
+#
+# UNION not UNION ALL: a card in three folders with a heart and a note is
+# one row, and the serialiser below does not care which source produced it.
+_PERSONAL_STATE = ("(SELECT kind, slug FROM favourites"
+                   " UNION SELECT kind, slug FROM collection_members"
+                   " UNION SELECT kind, slug FROM ratings"
+                   " UNION SELECT kind, slug FROM notes)")
 
-    Wider than list_favourites, and the backup needs the wider set: a
-    card that lives in a folder but was never hearted is just as much
-    yours, and exporting hearts alone would drop its filing on restore.
+
+def list_personal(conn):
+    """Every card with a heart, a filing, a rating or a note on it.
+
+    The whole of what the backup needs in one pass, so the export does not
+    have to stitch four lists together and hope it found them all.
     """
     return conn.execute(
-        'SELECT * FROM (' + _entity_union('collection_members') + ')'
+        'SELECT * FROM (' + _entity_union(_PERSONAL_STATE) + ')'
         ' ORDER BY kind, name_lower').fetchall()
 
 
@@ -897,11 +972,119 @@ def _rating_select(kind):
 # Unrated entries sort last rather than tying with 0 stars, which is why
 # the COALESCE uses -1 and not 0.
 RATING_ORDER = 'COALESCE(rating, -1) DESC, name_lower'
+
+
+def character_variants(conn, slug):
+    """Every member of `slug`'s variant group, largest first.
+
+    Returns None when the character has no group at all -- not an empty
+    list -- so the route can answer 404 rather than rendering a panel
+    with nothing in it. The head is included, because it is a card you can
+    navigate to like any other.
+    """
+    row = conn.execute(
+        "SELECT base_character FROM characters WHERE character = ?",
+        (slug,)).fetchone()
+    if row is None or not row['base_character']:
+        return None
+    return conn.execute(
+        f'SELECT {",".join(_CHAR_RESULT)},'
+        '  (SELECT b.name FROM characters b'
+        '    WHERE b.character = characters.base_character) AS base_name '
+        'FROM characters WHERE base_character = ? '
+        'ORDER BY count DESC, name_lower', (row['base_character'],)).fetchall()
 # Artists only -- characters have no uniqueness data. The rank column
 # already encodes the tie-break, so ordering by it is enough; the IS NULL
 # term pushes unranked artists to the end instead of the front, matching
 # how unrated cards behave under the rating sort.
 UNIQUENESS_ORDER = 'uniqueness_rank IS NULL, uniqueness_rank'
+
+
+# --- notes ------------------------------------------------------
+# The storage ceiling. What a tile *shows* is a much shorter truncation
+# decided in the frontend, because that number is about fitting a card;
+# this one is about keeping an export file sane.
+NOTE_MAX_CHARS = 2000
+
+
+def set_note(conn, kind, slug, text):
+    """Attach a scratchpad note to one card. Empty text clears it.
+
+    Returns whether a note survives, so the browser can repaint the tile
+    without asking the server what it now looks like.
+
+    Refuses a slug the catalogue does not know. Ratings are more forgiving
+    -- they are set by clicking stars on a card already on screen -- but
+    notes arrive as free text from an import as well as a click, and a
+    row pointing at nothing would resurface if that slug ever returned.
+    """
+    if kind not in FAV_TABLES:
+        raise ValueError(f'unknown dataset: {kind}')
+    table, key = FAV_TABLES[kind]
+    if not conn.execute(f'SELECT 1 FROM {table} WHERE {key} = ?',
+                        (slug,)).fetchone():
+        return False
+    text = (text or '').strip()
+    if len(text) > NOTE_MAX_CHARS:
+        raise ValueError(f'a note can be at most {NOTE_MAX_CHARS} characters')
+    if not text:
+        conn.execute('DELETE FROM notes WHERE kind = ? AND slug = ?',
+                     (kind, slug))
+        return False
+    conn.execute(
+        'INSERT INTO notes(kind, slug, text, updated_at) '
+        "VALUES(?, ?, ?, strftime('%Y-%m-%dT%H:%M:%S', 'now')) "
+        'ON CONFLICT(kind, slug) DO UPDATE SET text = excluded.text, '
+        'updated_at = excluded.updated_at', (kind, slug, text))
+    return True
+
+
+def get_note(conn, kind, slug):
+    row = conn.execute('SELECT text FROM notes WHERE kind = ? AND slug = ?',
+                       (kind, slug)).fetchone()
+    return row['text'] if row else ''
+
+
+def all_notes(conn):
+    """Every note as {kind: {slug: text}}.
+
+    Small enough to hand over whole, in the same shape as /api/ratings,
+    so a future bulk view needs no new query.
+    """
+    out = {k: {} for k in FAV_TABLES}
+    for r in conn.execute('SELECT kind, slug, text FROM notes'):
+        if r['kind'] in out:
+            out[r['kind']][r['slug']] = r['text']
+    return out
+
+
+def count_notes(conn, kind=None):
+    sql, params = 'SELECT COUNT(*) FROM notes', ()
+    if kind:
+        sql, params = 'SELECT COUNT(*) FROM notes WHERE kind = ?', (kind,)
+    return conn.execute(sql, params).fetchone()[0]
+
+
+def prune_notes(conn):
+    """Drop notes whose entry no longer exists -- see prune_ratings."""
+    removed = 0
+    for kind, (table, key) in FAV_TABLES.items():
+        removed += conn.execute(
+            f'DELETE FROM notes WHERE kind = ? AND slug NOT IN '
+            f'(SELECT {key} FROM {table})', (kind,)).rowcount
+    return removed
+
+
+def _note_select(kind):
+    """SELECT-list fragment exposing a card's note, as `note`.
+
+    Joined into the search rather than fetched by the browser per tile:
+    the note is shown on hover, which means it has to already be there --
+    waiting for a fetch would make the overlay flicker.
+    """
+    table, key = FAV_TABLES[kind]
+    return ("(SELECT n.text FROM notes n WHERE n.kind = '" + kind +
+            "' AND n.slug = " + table + '.' + key + ') AS note')
 
 
 # --- collections ------------------------------------------------
@@ -1061,8 +1244,21 @@ def get_collection(conn, coll_id):
 def all_collections(conn):
     """Flat list, siblings in case-insensitive alphabetical order."""
     return conn.execute(
-        'SELECT id, name, parent_id FROM collections '
+        'SELECT id, name, parent_id, note FROM collections '
         'ORDER BY name COLLATE NOCASE').fetchall()
+
+
+def set_collection_note(conn, coll_id, text):
+    """A folder's own scratchpad note. Returns what it now holds."""
+    if not _coll_exists(conn, coll_id):
+        raise CollectionError('That collection no longer exists.')
+    text = (text or '').strip()
+    if len(text) > NOTE_MAX_CHARS:
+        raise CollectionError(
+            f'a note can be at most {NOTE_MAX_CHARS} characters')
+    conn.execute('UPDATE collections SET note = ? WHERE id = ?',
+                 (text, coll_id))
+    return text
 
 
 def collection_tree(conn, kind=None, slug=None):
@@ -1078,8 +1274,8 @@ def collection_tree(conn, kind=None, slug=None):
     """
     rows = all_collections(conn)
     nodes = {r['id']: {'id': r['id'], 'name': r['name'],
-                       'parent_id': r['parent_id'], 'children': [],
-                       'member': False} for r in rows}
+                       'parent_id': r['parent_id'], 'note': r['note'],
+                       'children': [], 'member': False} for r in rows}
     if kind and slug:
         slugs = [slug] if isinstance(slug, str) else list(slug)
         reached = None
@@ -1245,12 +1441,16 @@ _COLL_UNION = """
   SELECT 'characters' AS kind, character AS slug, name, name_lower,
          trigger, count, url, core_tags, copyright,
          copyright_name, image_version, search_blob,
+         base_character,
          NULL AS fav_created,
          (SELECT r.value FROM ratings r WHERE r.kind = 'characters'
            AND r.slug = characters.character) AS rating,
+         (SELECT n.text FROM notes n WHERE n.kind = 'characters'
+           AND n.slug = characters.character) AS note,
          (SELECT COUNT(*) FROM collection_members cm
            WHERE cm.kind = 'characters'
              AND cm.slug = characters.character) AS n_colls,
+         {variants},
          NULL AS uniqueness_score, NULL AS uniqueness_rank
     FROM characters
    WHERE {where_c}
@@ -1258,12 +1458,16 @@ _COLL_UNION = """
   SELECT 'artists' AS kind, artist AS slug, name, name_lower,
          trigger, count, url, '' AS core_tags, '' AS copyright,
          '' AS copyright_name, image_version, search_blob,
+         '' AS base_character,
          NULL AS fav_created,
          (SELECT r.value FROM ratings r WHERE r.kind = 'artists'
            AND r.slug = artists.artist) AS rating,
+         (SELECT n.text FROM notes n WHERE n.kind = 'artists'
+           AND n.slug = artists.artist) AS note,
          (SELECT COUNT(*) FROM collection_members cm
            WHERE cm.kind = 'artists'
              AND cm.slug = artists.artist) AS n_colls,
+         {no_variants},
          uniqueness_score, uniqueness_rank
     FROM artists
    WHERE {where_a}
@@ -1271,8 +1475,11 @@ _COLL_UNION = """
 
 
 def _coll_view(where_c, where_a, params):
-    return _COLL_UNION.replace('{where_c}', where_c).replace(
-        '{where_a}', where_a), params
+    return (_COLL_UNION.replace('{where_c}', where_c)
+            .replace('{where_a}', where_a)
+            .replace('{variants}', _variant_select())
+            .replace('{no_variants}',
+                     '0 AS n_variants, NULL AS base_name')), params
 
 
 # Descendants are expanded in SQL so one folder click reaches everything

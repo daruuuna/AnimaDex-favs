@@ -19,6 +19,7 @@ from .routes.api_gallery import api as api_gallery_bp
 from .routes.api_images import images_bp
 from .routes.favourites import favourites_bp
 from .routes.ratings import ratings_bp
+from .routes.notes import notes_bp
 from .routes.collections import collections_bp
 from .routes.pages import pages as pages_bp
 from .routes.sitemap import sitemap_bp
@@ -70,6 +71,7 @@ def create_app(cfg: Config | None = None) -> Flask:
     app.register_blueprint(sitemap_bp)
     app.register_blueprint(favourites_bp)
     app.register_blueprint(ratings_bp)
+    app.register_blueprint(notes_bp)
     app.register_blueprint(collections_bp)
 
     return app
@@ -93,6 +95,7 @@ def _ensure_database(cfg: Config) -> None:
         # otherwise a stale rating would silently resurface if a slug
         # ever came back, and 'rated' counts would lie.
         orphans = (db.prune_favourites(conn) + db.prune_ratings(conn)
+                   + db.prune_notes(conn)
                    + db.prune_collection_members(conn))
         conn.commit()
     finally:

@@ -119,18 +119,36 @@ These combine with the existing Show Characters / Artists toggles.
 
 ## Backup
 
-The favourites CSV export carries ratings and folders too:
+The favourites CSV export carries ratings, folders and notes:
 
 ```csv
-kind,name,slug,trigger,copyright,rating,collections,count,added_at,url
-Artist,Milkpanda,milkpanda,milkpanda,,4.5,Blue Archive › Abydos,2059,…
+kind,favourited,name,slug,trigger,copyright,rating,note,collections,count,added_at,url
+Artist,no,Milkpanda,milkpanda,milkpanda,,4.5,loose linework,Blue Archive › Abydos,2227,,/?mode=artists&artist=milkpanda
+Collection,,Blue Archive,Blue Archive,,,,,,,,
+Collection,,Blue Archive › Abydos,Blue Archive › Abydos,,,,the three of them,,,,
+Collection,,Empty Drawer,Empty Drawer,,,,,,,,
 ```
 
-Importing that file restores all three. Folders that do not exist on the
+Importing that file restores all of it. Folders that do not exist on the
 target machine are created along the way, so a backup rebuilds the tree.
 
-Older files — including the hosted site's exports — simply lack the two
-columns and import unchanged. The plain-text export is unaffected.
+**Which cards get a row.** Not just the hearted ones: anything carrying a
+heart, a filing, a rating *or* a note is exported. A card you rated but
+never hearted is still yours, and a backup that listed only hearts would
+bring it back blank.
+
+**Which folders get a row.** Every one of them. While folders held
+nothing of their own, only the empty ones needed stating, since a
+populated folder is implied by the path written on each card inside it. A
+note is different — it belongs to the folder, and no card row can carry
+one on its behalf, so a note on a populated folder would have been lost.
+Stating every folder also means the file describes the whole tree rather
+than its gaps.
+
+Older files — including the hosted site's exports — simply lack the extra
+columns and import unchanged; silence about a note is treated as nothing
+to say, not as an instruction to erase one. The plain-text export is
+unaffected, being a paste list rather than a backup.
 
 Note that *Replace my list* replaces the **hearted list only**. Ratings
 and folder filings are broader than favourites, so they are added to,
@@ -139,19 +157,27 @@ never wiped.
 ## Schema
 
 ```sql
-collections        (id, name, parent_id, created_at)
+collections        (id, name, note, parent_id, created_at)
 collection_members (collection_id, kind, slug, added_at)
 ratings            (kind, slug, value, updated_at)
+notes              (kind, slug, text, updated_at)
 ```
 
 `collections.parent_id` is `NULL` for a top-level folder. `ratings.value`
 stores **half-stars as an integer 0–10**, so 9 means 4.5; a missing row
 means unrated. The API speaks ordinary stars and converts at the boundary.
 
-All three are side tables rather than columns on `characters` / `artists`,
-on purpose: the catalogue is a derived dataset you may rebuild wholesale,
-while these are yours and must survive that. They are created
+All of them are side tables rather than columns on `characters` /
+`artists`, on purpose: the catalogue is a derived dataset you may rebuild
+wholesale, while these are yours and must survive that. They are created
 automatically on the next start — there is nothing to migrate.
+
+`notes` is shaped exactly like `ratings` because it behaves like it: keyed
+on `(kind, slug)`, and a missing row means *nothing written* rather than
+an empty one. So clearing a note deletes the row instead of leaving a
+blank, which is why `SELECT COUNT(*) FROM notes` needs no `WHERE`. Text is
+capped at 2,000 characters by a `CHECK` as well as in the browser, since
+the limit has to hold for rows an import wrote too.
 
 ## API
 
@@ -159,7 +185,9 @@ automatically on the next start — there is nothing to migrate.
 | --- | --- |
 | `GET /api/collections` | the tree, per-folder counts, totals. Add `?kind=&slug=` (repeatable) to mark which folders already hold those entries. |
 | `POST /api/collections` | create: `{name, parent_id?, kind?, slugs?}` |
-| `PATCH /api/collections/<id>` | rename `{name}` or re-parent `{parent_id}` |
+| `PATCH /api/collections/<id>` | rename `{name}`, re-parent `{parent_id}`, or set `{note}` — any combination, in one call |
+| `GET /api/notes` | every note as `slug → text`, per dataset |
+| `POST /api/notes/set` | `{kind, slug, text}` — empty or whitespace clears |
 | `DELETE /api/collections/<id>` | delete, promoting contents upward |
 | `POST` / `DELETE /api/collections/<id>/members` | file or unfile `{kind, slugs}` |
 | `POST /api/ratings/set` | `{kind, slug, stars}` — `null` clears |
@@ -172,5 +200,5 @@ back as 4xx rather than a crash.
 
 - **Manual ordering inside a folder.** Siblings sort A–Z. Drag-to-reorder
   is a different feature with a different cost.
-- **Per-collection notes or colours.**
+- **Per-collection colours.** Folder notes exist; folder icons do not.
 - **Sharing between devices beyond the CSV round trip.**

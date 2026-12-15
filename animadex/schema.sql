@@ -13,6 +13,18 @@ CREATE TABLE IF NOT EXISTS characters (
     copyright_name TEXT NOT NULL,
     trigger        TEXT NOT NULL,
     core_tags      TEXT NOT NULL,
+    -- Variant grouping. Danbooru gives a costume, alt-art or reimagining
+    -- its own tag, so `hatsune_miku` is not one entry but 122. Rather
+    -- than collapse them, the dataset records which group each belongs
+    -- to. Three states, all meaningful:
+    --   ''                      standalone, no group
+    --   equal to `character`    head of a variant group
+    --   another character's tag a variant of that character
+    -- The upstream file guarantees a head always has at least one variant
+    -- present, so a badge driven by this never reads "0 variants". The
+    -- exception is eleven variants naming a base that fell below the
+    -- inclusion floor; for those the value is a label, not a live link.
+    base_character TEXT NOT NULL DEFAULT '',
     count          INTEGER NOT NULL DEFAULT 0,
     url            TEXT NOT NULL DEFAULT '',
     imgname        TEXT NOT NULL,
@@ -24,6 +36,9 @@ CREATE INDEX IF NOT EXISTS idx_char_count
     ON characters(count DESC, name_lower);
 CREATE INDEX IF NOT EXISTS idx_char_name      ON characters(name_lower);
 CREATE INDEX IF NOT EXISTS idx_char_copyright ON characters(copyright);
+-- idx_char_base is created in db._migrate, not here: _apply_schema runs
+-- first, so on a database predating the column the index would be built
+-- against a column that does not exist until moments later.
 
 CREATE TABLE IF NOT EXISTS traits (
     character TEXT NOT NULL,
@@ -110,6 +125,29 @@ CREATE TABLE IF NOT EXISTS ratings (
     PRIMARY KEY (kind, slug)
 ) WITHOUT ROWID;
 
+-- A free-text scratchpad attached to one card -- an artist or a
+-- character, same shape either way. Whatever the user finds worth
+-- remembering: a generation seed that worked, a note on which costume
+-- reads best, a reminder to come back.
+--
+-- Shaped exactly like `ratings` because it behaves like it: keyed on
+-- (kind, slug), private to the install, and must survive a wholesale
+-- rebuild of the catalogue. Absence of a row means "no note" rather than
+-- an empty one, so clearing a note deletes the row instead of leaving a
+-- blank behind -- which keeps `count_notes` honest without a WHERE.
+--
+-- The length cap is enforced here as well as in the textarea, because the
+-- whole point of a limit is that it holds for rows written by anything
+-- other than the browser: an import, a hand-edit, a future API client.
+CREATE TABLE IF NOT EXISTS notes (
+    kind       TEXT NOT NULL,     -- 'characters' | 'artists'
+    slug       TEXT NOT NULL,
+    text       TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,     -- ISO-8601 UTC
+    PRIMARY KEY (kind, slug),
+    CHECK (length(text) <= 2000)
+) WITHOUT ROWID;
+
 -- Collections: user-named folders for characters and artists, nestable
 -- like directories. A folder holds other folders and entries; nothing
 -- here duplicates catalogue data, so deleting a collection never touches
@@ -127,6 +165,9 @@ CREATE TABLE IF NOT EXISTS ratings (
 CREATE TABLE IF NOT EXISTS collections (
     id         INTEGER PRIMARY KEY,
     name       TEXT NOT NULL,
+    -- A folder gets the same scratchpad as a card. It lives here rather
+    -- than in `notes` because a folder is keyed by id, not by slug.
+    note       TEXT NOT NULL DEFAULT '',
     parent_id  INTEGER REFERENCES collections(id),
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now'))
 );

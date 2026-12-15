@@ -376,8 +376,15 @@ function colRowHTML(node, depth, counts){
     `<span class="cp-acts">`
     + `<button type="button" class="cp-act" data-cpadd="${node.id}"`
     +   ` title="Create a collection inside this one">＋</button>`
+    // Rename used to carry the ✎, but that glyph now means "note"
+    // everywhere in the app and two of them in one row reads as a bug.
     + `<button type="button" class="cp-act" data-cpren="${node.id}"`
-    +   ` title="Rename">✎</button>`
+    +   ` title="Rename">Aa</button>`
+    + `<button type="button" class="cp-act${node.note ? ' has-note' : ''}"`
+    +   ` data-cpnote="${node.id}" data-cpname="${esc(node.name)}"`
+    +   ` data-cpcurrent="${esc(node.note || '')}"`
+    +   ` title="${node.note ? 'Edit this folder\u2019s note'
+                            : 'Add a note to this folder'}">✎</button>`
     + `<button type="button" class="cp-act cp-del" data-cpdel="${node.id}"`
     +   ` title="Delete (contents move up)">✕</button>`
     + `</span>`;
@@ -390,6 +397,11 @@ function colRowHTML(node, depth, counts){
     +   `<span class="cp-n" title="${n} filed directly here">${n || ''}</span>`
     +   actions
     + `</label>`
+    // A folder's note shows beneath its row so the tree stays readable
+    // without opening anything; it is clipped for the same reason a card
+    // clips it.
+    + (node.note ? `<div class="cp-note">${esc(clipNote(node.note))}</div>`
+                 : '')
     + (kids.length ? `<ul class="cp-kids" role="group">`
         + kids.map(k => colRowHTML(k, depth + 1, counts)).join('') + `</ul>`
         : '')
@@ -549,14 +561,19 @@ async function renderCollectionSidebar(){
     return;
   }
   const cur = [...(state.filters.col || [])][0] || COLL_ALL;
-  const row = (id, label, n, depth) => {
+  const row = (id, label, n, depth, note) => {
     const active = (id === null ? COLL_ALL : String(id)) === cur;
     const acts = id === null ? '' :
       `<span class="cp-acts">`
       + `<button type="button" class="cp-act" data-cpadd="${id}"`
       +   ` title="New collection inside this one">＋</button>`
       + `<button type="button" class="cp-act" data-cpren="${id}"`
-      +   ` title="Rename">✎</button>`
+      +   ` title="Rename">Aa</button>`
+      + `<button type="button" class="cp-act${note ? ' has-note' : ''}"`
+      +   ` data-cpnote="${id}" data-cpname="${esc(label)}"`
+      +   ` data-cpcurrent="${esc(note || '')}"`
+      +   ` title="${note ? 'Edit this folder\u2019s note'
+                          : 'Add a note to this folder'}">✎</button>`
       + `<button type="button" class="cp-act cp-del" data-cpdel="${id}"`
       +   ` title="Delete (contents move up)">✕</button></span>`;
     return `<div class="cs-row${active ? ' on' : ''}" data-id="${id === null ? '' : id}"
@@ -568,7 +585,8 @@ async function renderCollectionSidebar(){
   let html = row(null, 'All filed cards', data.filed || 0, 0)
            + row('', 'Uncategorised', data.uncategorised || 0, 0);
   const walk = (nodes, depth) => (nodes || []).forEach(n => {
-    html += row(n.id, n.name, data.counts[String(n.id)] || 0, depth);
+    html += row(n.id, n.name, data.counts[String(n.id)] || 0, depth,
+                n.note);
     walk(n.children, depth + 1);
   });
   walk(data.tree || [], 1);
@@ -662,6 +680,28 @@ async function toggleFavourite(tile){
   }
 }
 
+/* ===== notes ------------------------------------------------======= */
+// Two numbers that look like they should agree and must not be confused.
+// NOTE_MAX is what the server will store; NOTE_CLIP is what fits on a
+// card. A note is a scratchpad, so the ceiling is generous; the tile is
+// about the size of a sticky label, so it shows a fragment and lets you
+// click through for the rest.
+const NOTE_MAX = 2000;   // keep in step with db.NOTE_MAX_CHARS + maxlength
+const NOTE_CLIP = 72;
+
+function clipNote(text){
+  const flat = String(text || '').replace(/\s+/g, ' ').trim();
+  if (flat.length <= NOTE_CLIP) return flat;
+  // Cut at a word boundary when one is near enough, because "the quick
+  // brown f…" reads like a bug rather than a truncation. The 60% floor
+  // stops a note with one very long first word from showing almost nothing.
+  const cut = flat.slice(0, NOTE_CLIP);
+  const sp = cut.lastIndexOf(' ');
+  const head = (sp > NOTE_CLIP * 0.6 ? cut.slice(0, sp) : cut)
+    .replace(/[,.;:]+$/, '');
+  return head + '…';
+}
+
 /* ===== tiles ======================================================== */
 function tileHTML(c){
   const mode = state.mode;
@@ -707,12 +747,26 @@ function tileHTML(c){
   const top = buttons.length ? `<div class="ov-top">${buttons.join('')}</div>`
                              : '';
 
+  // Your own note, shown on hover alongside the trigger rather than as a
+  // permanent line: a card already carries a name, a series, a count and
+  // a rating, and notes are the one thing you read deliberately instead
+  // of scanning past. The ✎ badge is what tells you one exists.
+  //
+  // An empty note still gets the slot, as a call to action, because
+  // otherwise there would be nothing to click on the first time.
+  const noteSec = `
+        <div class="ov-label">Note</div>
+        <button type="button" class="ov-note${c.note ? '' : ' empty'}"
+                data-note-edit title="${c.note ? 'Edit your note'
+                                          : 'Add a note to this card'}">${
+          c.note ? esc(clipNote(c.note)) : 'Add a note…'}</button>`;
+
   let overlay, meta;
   if (kind === 'artists'){
     overlay = `
       <div class="ov-scroll">
         <div class="ov-label">Artist tag</div>
-        <div class="ov-trigger">@${esc(c.trigger)}</div>
+        <div class="ov-trigger">@${esc(c.trigger)}</div>${noteSec}
       </div>
       <div class="ov-actions">
         ${top}
@@ -749,7 +803,7 @@ function tileHTML(c){
         <div class="ov-label">Trigger</div>
         <div class="ov-trigger">${esc(c.trigger)}</div>
         <div class="ov-label">Tags · ${c.tags.length}</div>
-        <div class="ov-tags">${tags}</div>
+        <div class="ov-tags">${tags}</div>${noteSec}
       </div>
       <div class="ov-actions">
         ${top}
@@ -764,10 +818,29 @@ function tileHTML(c){
     // it in a new tab natively; a plain left-click is handled in-app.
     const cpHref = '/?' + new URLSearchParams(
       { copyright: c.copyright }).toString();
+    // A variant says whose it is. The head needs no such line -- it IS
+    // the name -- and a base outside the catalogue has no card to link
+    // to, so it prints as plain text rather than a dead href.
+    const isVariant = c.base_character && c.base_character !== c.slug;
+    const baseLabel = c.base_name || c.base_character || '';
+    const baseLink = isVariant
+      ? (c.base_name
+          ? `<a class="base-link" href="/c/${
+              encodeURIComponent(c.base_character)}"
+               data-base="${esc(c.base_character)}"
+               data-base-name="${esc(baseLabel)}"
+               title="Part of the ${esc(baseLabel)} family">↳ ${
+              esc(baseLabel)}</a>`
+          : `<span class="base-link plain"
+               title="Part of the ${esc(baseLabel)} family, which is`
+            + ` below this catalogue's inclusion floor">↳ ${
+              esc(baseLabel)}</span>`)
+      : '';
     meta = `<div class="name" title="${esc(c.name)}">${esc(c.name)}</div>
       <a class="copyright" href="${esc(cpHref)}"
          data-copyright="${esc(c.copyright)}"
-         title="${esc(c.copyright_name)}">${esc(c.copyright_name)}</a>`;
+         title="${esc(c.copyright_name)}">${esc(c.copyright_name)}</a>
+      ${baseLink}`;
   }
 
   // On the favourites and collections pages characters and artists
@@ -789,14 +862,25 @@ function tileHTML(c){
            colls.map(p => `<li>${esc(p)}</li>`).join('')}</ul></div>
        </div>`
     : '';
+  // ⑂ on every member of a variant group, not only the head: the group is
+  // the same set whichever end you start from, so one badge means one
+  // thing and the panel it opens is the same panel.
+  const varBadge = c.n_variants
+    ? `<button type="button" class="badge badge-var" data-variants
+         title="${c.n_variants} related character${
+           c.n_variants === 1 ? '' : 's'} — click to see them">
+         <i>⑂</i> ${c.n_variants}</button>`
+    : '';
+  const noteBadge = c.note ? noteBadgeHTML() : '';
   return `<article class="tile" data-slug="${esc(c.slug)}"
                    data-kind="${esc(kind)}" data-name="${esc(c.name)}"
                    data-rating="${c.rating == null ? '' : c.rating}"
+                   data-note="${esc(c.note || '')}"
                    data-img-url="${esc(c.img_url || '')}">
     <div class="thumb">
       ${ph}${shot}
       <div class="tbadges">
-        ${kindBadge}${collBadge}<div class="badge"><i>▲</i> ${fmt(c.count)}</div>
+        ${kindBadge}${collBadge}${varBadge}${noteBadge}<div class="badge badge-count"><i>▲</i> ${fmt(c.count)}</div>
       </div>
       <div class="overlay">${overlay}</div>
       ${favBtnHTML(favs[kind] && favs[kind].has(c.slug))}
@@ -806,6 +890,11 @@ function tileHTML(c){
   </article>`;
 }
 
+function noteBadgeHTML(){
+  return `<button type="button" class="badge badge-note" data-note-edit
+          title="Your note — click to read or edit"><i>✎</i></button>`;
+}
+
 function skeletons(n){
   let h = '';
   for (let i = 0; i < n; i++)
@@ -813,6 +902,146 @@ function skeletons(n){
       <div class="meta"><div class="sk-line"></div>
       <div class="sk-line short"></div></div></div>`;
   return h;
+}
+
+/* ===== variant + note panels ======================================== */
+/* Both are dialogs rather than popovers. A variant group runs to 122
+   members, which no hover popover positions sensibly near a grid edge,
+   and a note editor has to survive the pointer wandering off the tile
+   on its way to the keyboard. */
+let openPanelEl = null;
+let noteTarget = null;      // {tile} for a card, {cid, name} for a folder
+
+function showPanel(el){
+  hidePanel();
+  el.hidden = false;
+  openPanelEl = el;
+  document.body.classList.add('noscroll');
+}
+
+function hidePanel(){
+  if (!openPanelEl) return;
+  openPanelEl.hidden = true;
+  openPanelEl = null;
+  noteTarget = null;
+  document.body.classList.remove('noscroll');
+}
+
+function goToCharacter(slug, name){
+  /* Jumping to a named card always goes through switchMode, even when you
+     are already on the characters page, because that is what clears the
+     search box. Filtering alone would keep the words you typed -- and a
+     family member rarely matches them, so clicking "Hatsune Miku" from a
+     search for "racing miku" would land on an empty grid. */
+  switchMode('characters', { facet: 'character', value: slug, label: name });
+}
+
+async function openVariants(tile){
+  const el = $('#variants');
+  const grid = $('#variants-grid');
+  showPanel(el);
+  $('#variants-title').textContent = tile.dataset.name || tile.dataset.slug;
+  $('#variants-sub').textContent = 'Loading…';
+  grid.innerHTML = '';
+  let d;
+  try {
+    d = await apiJSON('/api/characters/'
+                      + encodeURIComponent(tile.dataset.slug) + '/variants');
+  } catch (err){
+    $('#variants-sub').textContent = 'Could not load them — ' + err.message;
+    return;
+  }
+  $('#variants-sub').textContent =
+    `${d.total} characters in this family, sharing the tag ${d.base}`;
+  grid.innerHTML = d.results.map(v => `
+    <a class="vcard${v.slug === d.current ? ' current' : ''}"
+       href="/c/${encodeURIComponent(v.slug)}" data-vslug="${esc(v.slug)}"
+       data-vname="${esc(v.name)}">
+      <span class="vthumb"><img loading="lazy" decoding="async"
+          src="${esc(v.thumb_url)}" alt="${esc(v.name)}"
+          onerror="this.remove()"></span>
+      <span class="vname">${esc(v.name)}</span>
+      <span class="vcount">${fmt(v.count)}</span>
+    </a>`).join('');
+}
+
+function openNoteForCard(tile){
+  noteTarget = { tile };
+  showPanel($('#notepanel'));
+  $('#note-title').textContent = 'Note';
+  $('#note-sub').textContent = tile.dataset.name || tile.dataset.slug;
+  const ta = $('#note-text');
+  ta.value = tile.dataset.note || '';
+  syncNoteFoot();
+  ta.focus();
+}
+
+function openNoteForCollection(cid, name, current){
+  noteTarget = { cid, name };
+  showPanel($('#notepanel'));
+  $('#note-title').textContent = 'Collection note';
+  $('#note-sub').textContent = name;
+  const ta = $('#note-text');
+  ta.value = current || '';
+  syncNoteFoot();
+  ta.focus();
+}
+
+function syncNoteFoot(){
+  const n = $('#note-text').value.length;
+  $('#note-count').textContent = `${n} / ${NOTE_MAX}`;
+  $('#note-count').classList.toggle('near', n > NOTE_MAX * 0.9);
+}
+
+async function commitNote(){
+  const ta = $('#note-text');
+  const st = $('#note-state');
+  const text = ta.value.trim();
+  st.textContent = 'Saving…';
+  try {
+    if (noteTarget && noteTarget.tile){
+      const d = await postJSON('/api/notes/set', {
+        kind: noteTarget.tile.dataset.kind,
+        slug: noteTarget.tile.dataset.slug,
+        text,
+      });
+      paintNoteTile(noteTarget.tile, d.note || '');
+      st.textContent = d.note ? 'Saved' : 'Note removed';
+    } else if (noteTarget){
+      const d = await postJSON('/api/collections/' + noteTarget.cid,
+                               { note: text }, 'PATCH');
+      st.textContent = d.note ? 'Saved' : 'Note removed';
+      await refreshCollectionsUI();
+    }
+    setTimeout(() => { st.textContent = ''; }, 1600);
+  } catch (err){
+    st.textContent = 'Could not save — ' + err.message;
+  }
+}
+
+/* Repaint one tile's note without re-running the search, so the overlay
+   you were looking at does not vanish the moment you save. Same contract
+   as paintFavTile. */
+function paintNoteTile(tile, text){
+  tile.dataset.note = text || '';
+  const ov = tile.querySelector('.ov-note');
+  if (ov){
+    ov.textContent = text ? clipNote(text) : 'Add a note…';
+    ov.classList.toggle('empty', !text);
+    ov.title = text ? 'Edit your note' : 'Add a note to this card';
+  }
+  const badge = tile.querySelector('.badge-note');
+  if (text && !badge){
+    const holder = tile.querySelector('.tbadges');
+    const tpl = document.createElement('template');
+    tpl.innerHTML = noteBadgeHTML().trim();
+    // Placed before the post count rather than appended, so a note never
+    // jumps to the far end of the row and moves the number you were reading.
+    holder.insertBefore(tpl.content.firstChild,
+                        holder.querySelector('.badge-count'));
+  } else if (!text && badge){
+    badge.remove();
+  }
 }
 
 /* ===== URL <-> state ================================================ */
@@ -1526,6 +1755,12 @@ document.addEventListener('click', e => {
   }
   const ren = e.target.closest('[data-cpren]');
   if (ren){ renameCollection(+ren.dataset.cpren); return; }
+  const note = e.target.closest('[data-cpnote]');
+  if (note){
+    openNoteForCollection(+note.dataset.cpnote, note.dataset.cpname,
+                          note.dataset.cpcurrent);
+    return;
+  }
   const del = e.target.closest('[data-cpdel]');
   if (del) deleteCollection(+del.dataset.cpdel);
 });
@@ -1548,6 +1783,33 @@ $('#colpicker-tree').addEventListener('change', e => {
   if (cb) applyMembership(+cb.dataset.cpid, cb.checked);
 });
 
+$('#variants-grid').addEventListener('click', e => {
+  const a = e.target.closest('.vcard');
+  if (!a) return;
+  // Modified clicks fall through so the browser opens /c/<slug> natively.
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  hidePanel();
+  goToCharacter(a.dataset.vslug, a.dataset.vname);
+});
+
+$('#note-save').addEventListener('click', commitNote);
+$('#note-clear').addEventListener('click', async () => {
+  $('#note-text').value = '';
+  syncNoteFoot();
+  await commitNote();
+});
+$('#note-text').addEventListener('input', syncNoteFoot);
+document.querySelectorAll('#variants [data-panelclose], '
+                          + '#notepanel [data-panelclose]')
+        .forEach(b => b.addEventListener('click', hidePanel));
+$('#note-text').addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter'){
+    e.preventDefault();
+    commitNote();
+  }
+});
+
 $('#colpicker-newgo').addEventListener('click', async () => {
   const input = $('#colpicker-newname');
   const name = input.value.trim();
@@ -1561,6 +1823,10 @@ $('#colpicker-newname').addEventListener('keydown', e => {
 });
 
 document.addEventListener('keydown', e => {
+  // The note and variant panels open on top of the picker, so they close
+  // first -- otherwise Esc would dismiss the picker and leave the panel
+  // floating over a page that no longer shows it.
+  if (e.key === 'Escape' && openPanelEl){ hidePanel(); return; }
   // this dialog sits above the collection picker, so it closes first
   if (e.key === 'Escape' && !$('#dangling').hidden){
     closeDangling();
@@ -1599,6 +1865,22 @@ gallery.addEventListener('click', e => {
     e.preventDefault();
     openCollections([{ kind: tile.dataset.kind, slug: tile.dataset.slug,
                        name: tile.dataset.name || tile.dataset.slug }]);
+    return;
+  }
+
+  // ⑂ -- the family this character belongs to. Handled ahead of the
+  // select-mode branch below, so the badge still works while you are
+  // ticking cards rather than opening the panel instead of a tick.
+  if (e.target.closest('[data-variants]')){
+    e.preventDefault();
+    openVariants(tile);
+    return;
+  }
+
+  // Your note, from either the ✎ badge or the text in the hover overlay.
+  if (e.target.closest('[data-note-edit]')){
+    e.preventDefault();
+    openNoteForCard(tile);
     return;
   }
 
@@ -1643,6 +1925,19 @@ gallery.addEventListener('click', e => {
     }
     applyFilter('copyright', series.dataset.copyright,
                 series.textContent.trim());
+    return;
+  }
+
+  // "Part of X" under a variant's name. A base that is in the catalogue
+  // links to its card; one that is not has no card to visit, so it opens
+  // the family panel instead -- the relationship is still worth exploring.
+  const base = e.target.closest('.base-link');
+  if (base){
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (base.dataset.base) goToCharacter(base.dataset.base,
+                                         base.dataset.baseName);
+    else openVariants(tile);
     return;
   }
 

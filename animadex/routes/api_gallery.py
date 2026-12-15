@@ -129,6 +129,25 @@ def api_search(mode):
     return _api_cache_header(resp, private=private)
 
 
+@api.route('/api/characters/<path:slug>/variants')
+def api_character_variants(slug):
+    """The whole variant group a character belongs to.
+
+    Fetched on click rather than shipped with the search page: the modal
+    group size is two or three, but Hatsune Miku's is 122, and paying for
+    that on every one of 72 tiles would be absurd. Catalogue data, so it
+    is cacheable -- unlike the gallery, this carries no personal state.
+    """
+    rows = db.character_variants(g.db, slug)
+    if rows is None:
+        abort(404)
+    resp = jsonify(base=rows[0]['base_character'],
+                   current=slug,
+                   total=len(rows),
+                   results=[serialize_character(r) for r in rows])
+    return _api_cache_header(resp)
+
+
 # --- copyrights (derived from the characters table) --------------------
 
 @api.route('/api/copyrights/facets')

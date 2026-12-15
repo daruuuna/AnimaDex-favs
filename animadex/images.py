@@ -46,6 +46,40 @@ def _uniqueness(row):
     }
 
 
+def _note(row):
+    """The user's own scratchpad text, or None when they wrote nothing.
+
+    Absent rather than empty, mirroring `rating`: the two are the same
+    kind of thing -- personal state that a row either carries or does not.
+    The frontend treats both as falsy, so it never has to care which one
+    it got.
+    """
+    return row['note'] if 'note' in row.keys() else None
+
+
+def _variants(row):
+    """Variant grouping for a character tile.
+
+    `n_variants` counts the OTHER members of the group, so a head and one
+    of its costumes both report the same number and one badge can mean one
+    thing on any card. Zero means nothing to show: standalone characters,
+    and artists, which have no grouping at all.
+
+    `base_name` is None when the base is not in this catalogue -- true of
+    the handful of variants whose parent fell below the inclusion floor.
+    The relationship is real but has no card to link to, so the frontend
+    prints the name instead of turning it into a dead link.
+    """
+    keys = row.keys()
+    n = (row['n_variants'] if 'n_variants' in keys else 0) or 0
+    return {
+        'base_character': (row['base_character']
+                           if 'base_character' in keys else '') or '',
+        'base_name':      (row['base_name'] if 'base_name' in keys else None),
+        'n_variants':     max(int(n), 0),
+    }
+
+
 def thumb_path(cfg: Config, mode: str, filename: str) -> str:
     """Filesystem path to a thumbnail file."""
     base = _thumb_dir(cfg, mode)
@@ -136,6 +170,8 @@ def serialize_character(row) -> dict:
         'img_url':   img_url(  'characters', slug, v),
         'has_image': True,
         'rating': _rating(row),
+        'note': _note(row),
+        **_variants(row),
     }
 
 
@@ -152,6 +188,7 @@ def serialize_artist(row) -> dict:
         'img_url':   img_url(  'artists', slug, v),
         'has_image': True,
         'rating': _rating(row),
+        'note': _note(row),
         **_uniqueness(row),
     }
 
@@ -181,7 +218,9 @@ def serialize_favourite(row) -> dict:
         'favourited': True,
         'added_at': row['fav_created'],
         'rating': _rating(row),
+        'note': _note(row),
         **_uniqueness(row),
+        **_variants(row),
     }
 
 

@@ -34,7 +34,8 @@ Built around three datasets:
 
 - **Characters** -- one entry per character with faceted filters
   (copyright, hair colour, hair length, eye colour, gender) and text
-  search.
+  search. Characters that are costumes or alt-arts of the same person
+  are linked as a family; see [Variant families](#variant-families).
 - **Artists** -- one entry per artist, searchable by name.
 - **Copyrights** -- a browse view derived from the characters dataset,
   with 2x2 collage thumbnails per series.
@@ -85,10 +86,6 @@ It downloads the character/artist metadata + thumbnails (full-res images
 optional) and ingests them locally. First run is a full import; later runs
 fetch only what changed. See **[docs/import-from-site.md](docs/import-from-site.md)**
 for the details.
-
-If you'd rather generate your own images based on the same dataset, note
-the site uses the Danbooru CSVs from the
-[Huggingface dataset — Laxhar/noob-wiki](https://huggingface.co/datasets/Laxhar/noob-wiki).
 
 ## Configuration
 
@@ -184,12 +181,54 @@ hearted.
 ```sql
 -- all created automatically on the next start; nothing to migrate
 SELECT kind, slug, value FROM ratings;               -- 9 means 4.5 stars
-SELECT name, parent_id FROM collections;
+SELECT name, parent_id, note FROM collections;
 SELECT collection_id, kind, slug FROM collection_members;
 ```
 
 See **[docs/collections.md](docs/collections.md)** for the tree rules,
 the API, and how the CSV backup round-trips all of it.
+
+## Character variant families
+
+Danbooru gives a costume, an alt-art or a reimagining its own tag, so
+Hatsune Miku is not one card but 122 -- `racing_miku`, `yuki_miku`,
+`magical_mirai_miku` and the rest. Nothing is collapsed away, because
+each of them renders differently.
+
+What the dataset adds is the knowledge of which belong together:
+
+- **⑂ n** appears on every member of a family, not just the original.
+  The number is the same whichever card you are looking at, because it
+  counts the other members. Click it to see them all as a thumbnail
+  grid, and click any one to jump to its card.
+- Under a variant's name, **↳ Hatsune Miku** links straight to the card
+  it belongs to. A handful of variants name a parent that sits below the
+  dataset's inclusion floor; those print the name without a link, since
+  there is no card to visit.
+
+## Notes
+
+Any character, artist or folder carries a plain-text scratchpad of your
+own. What goes in it is entirely up to you -- a generation seed that
+worked, a prompt that did not, why you kept the card at all. AnimaDex
+never interprets it and never searches it.
+
+- A card with a note shows **✎** in its badge row, so a grid of them is
+  scannable without hovering anything.
+- The note itself appears **on hover**, in the same overlay as the
+  trigger and the copy buttons, clipped to about two lines with an
+  ellipsis when there is more. A card without one shows *Add a note…*
+  there instead, which is how you write the first.
+- Click the note or the badge to open the editor. **Ctrl+Enter** saves;
+  **Clear** removes it entirely. Saving repaints the card in place, so
+  the overlay you were reading does not disappear.
+- Folders get the same thing from the **✎** on each row of the collection
+  picker. (Rename now reads **Aa**, because that pencil meant *note*
+  everywhere else and two of them in one row was asking for confusion.)
+
+Notes are capped at 2,000 characters, and line breaks are kept. They are
+backed up and restored with everything else -- see
+[docs/favourites.md](docs/favourites.md).
 
 ## Pipeline
 

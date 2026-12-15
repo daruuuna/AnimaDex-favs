@@ -1157,3 +1157,136 @@ body.character-page{display:block}
   .coll-pop{display:block;position:static;box-shadow:none;
     background:transparent;border:0;padding:2px 0 0;max-width:120px}
 }
+
+/* ===== variant grouping + notes ===================================== */
+
+/* ⑂ and ✎ sit in the badge row beside the post count. They are buttons
+   rather than spans because they open something, and a badge you cannot
+   click is a badge you will eventually try to click anyway. */
+button.badge{font-family:inherit;cursor:pointer;
+  transition:border-color .14s,background .14s,transform .11s}
+.badge-var:hover{border-color:var(--c3);background:rgba(35,227,211,.18)}
+.badge-note i{color:var(--c2)}
+.badge-note:hover{border-color:var(--c2);background:rgba(139,92,255,.2)}
+button.badge:active{transform:scale(.93)}
+
+/* "Part of Hatsune Miku" under a variant's name. Deliberately quieter
+   than the series line above it: the series is what you browse by, the
+   family is context. */
+.base-link{
+  display:block;margin-top:3px;font-size:10.5px;font-weight:600;
+  letter-spacing:.3px;color:var(--c3);opacity:.8;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  cursor:pointer;transition:opacity .13s;
+}
+.base-link:hover{opacity:1;text-decoration:underline}
+/* a base below the inclusion floor has no card to visit */
+.base-link.plain{color:var(--muted);cursor:default}
+.base-link.plain:hover{text-decoration:none;opacity:.8}
+
+/* Your note inside the hover overlay. It is a button so the whole
+   fragment is clickable, but it reads as text: the action buttons live
+   underneath it, and two competing sets of affordances would be noise. */
+.ov-note{
+  display:-webkit-box;-webkit-box-orient:vertical;
+  -webkit-line-clamp:2;overflow:hidden;
+  width:100%;text-align:left;font-family:inherit;cursor:pointer;
+  font-size:11.5px;line-height:1.45;color:var(--text);
+  background:rgba(139,92,255,.11);border:1px solid rgba(139,92,255,.34);
+  border-radius:9px;padding:6px 9px;margin-bottom:9px;
+}
+.ov-note:hover{border-color:var(--c2);background:rgba(139,92,255,.2)}
+.ov-note.empty{
+  display:block;color:var(--faint);font-style:italic;
+  background:transparent;border:1px dashed var(--line-bright);
+}
+.ov-note.empty:hover{color:var(--text);border-color:var(--c2)}
+
+/* One shell for both new dialogs. Written once rather than copied per
+   dialog the way .colpicker and .dangling each did, since the two differ
+   only in what is inside them. Above the picker (90) and the import
+   report (95) because a folder note is opened FROM the picker; still
+   below the image lightbox (200). */
+.panel{
+  position:fixed;inset:0;z-index:97;display:flex;
+  align-items:center;justify-content:center;padding:20px;
+}
+.panel[hidden]{display:none}
+.panel-bg{position:absolute;inset:0;background:rgba(4,4,10,.82);
+  backdrop-filter:blur(4px)}
+.panel-box{
+  position:relative;display:flex;flex-direction:column;gap:12px;
+  width:min(92vw,680px);max-height:min(86vh,680px);
+  padding:20px 22px 18px;border-radius:16px;
+  background:var(--bg-soft);border:1px solid var(--line-bright);
+  box-shadow:0 30px 80px -20px rgba(0,0,0,.9);
+  animation:popin .26s cubic-bezier(.2,.7,.3,1);
+}
+.panel-narrow{width:min(92vw,460px)}
+.panel-close{
+  position:absolute;top:11px;right:11px;width:30px;height:30px;
+  border-radius:9px;font-size:14px;color:#fff;cursor:pointer;
+  background:rgba(255,255,255,.06);border:1px solid var(--line-bright);
+}
+.panel-close:hover{border-color:var(--c2)}
+.panel-title{font-size:16px;font-weight:800;letter-spacing:.3px;
+  padding-right:36px}
+.panel-sub{font-size:12px;color:var(--muted);font-weight:600;
+  margin-top:-7px;padding-right:34px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.panel-hint{font-size:11px;line-height:1.55;color:var(--faint)}
+.panel-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+
+/* The family grid. Thumbnails are lazy and deliberately the small ones:
+   a group can hold 122 members, and full renders mostly do not exist
+   yet, so asking for them would trade a fast panel for a wall of holes. */
+.variants-grid{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(94px,1fr));
+  gap:9px;overflow-y:auto;flex:1 1 auto;min-height:80px;padding:2px;
+}
+.vcard{
+  display:flex;flex-direction:column;gap:4px;padding:5px;
+  border-radius:11px;background:var(--panel);
+  border:1px solid var(--line);transition:border-color .13s,
+  background .13s,transform .11s;
+}
+.vcard:hover{border-color:var(--c3);background:var(--panel-2);
+  transform:translateY(-2px)}
+.vcard.current{border-color:var(--c2);background:rgba(139,92,255,.14)}
+.vthumb{
+  position:relative;aspect-ratio:3/4;border-radius:8px;overflow:hidden;
+  background:var(--panel-2);
+}
+.vthumb img{position:absolute;inset:0;width:100%;height:100%;
+  object-fit:cover;display:block}
+.vname{font-size:11px;font-weight:600;line-height:1.25;
+  display:-webkit-box;-webkit-box-orient:vertical;
+  -webkit-line-clamp:2;overflow:hidden}
+.vcount{font-size:10px;color:var(--faint);font-weight:700;
+  letter-spacing:.4px}
+
+/* --- the note editor --- */
+.note-text{
+  width:100%;resize:vertical;min-height:120px;font-family:inherit;
+  font-size:13px;line-height:1.55;color:var(--text);
+  padding:11px 13px;border-radius:11px;
+  background:var(--panel-2);border:1px solid var(--line-bright);
+}
+.note-text:focus{outline:none;border-color:var(--c2)}
+.note-foot{display:flex;justify-content:space-between;align-items:baseline;
+  gap:10px;margin-top:-5px}
+.note-count{font-size:10.5px;font-weight:700;color:var(--faint);
+  letter-spacing:.4px}
+.note-count.near{color:var(--c1)}
+.note-state{font-size:11px;font-weight:600;color:var(--c3)}
+
+/* A folder's note under its row in the picker. Clipped for the same
+   reason a card clips it -- the full text is one click away. */
+.cp-note{
+  font-size:10.5px;line-height:1.4;color:var(--muted);font-style:italic;
+  padding:1px 8px 3px 30px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+/* the glyph only appears on hover with the rest of the row's actions, so
+   a folder that HAS a note needs to say so without hovering */
+.cp-act.has-note{color:var(--c2);opacity:1}

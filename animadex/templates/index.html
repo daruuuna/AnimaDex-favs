@@ -244,6 +244,50 @@
     </div>
   </div>
 
+  <!-- One shell, two uses: the variant group and the note editor.
+       Both are click-opened rather than hover-opened, which is why they
+       are dialogs and not popovers -- a group can hold 122 members, and
+       a note editor has to survive the pointer leaving the tile. -->
+  <div id="variants" class="panel" hidden>
+    <div class="panel-bg" data-panelclose></div>
+    <div class="panel-box" role="dialog" aria-modal="true"
+         aria-labelledby="variants-title">
+      <button class="panel-close" data-panelclose
+              title="Close (Esc)">✕</button>
+      <h2 id="variants-title" class="panel-title">Related characters</h2>
+      <p id="variants-sub" class="panel-sub"></p>
+      <div id="variants-grid" class="variants-grid"></div>
+      <p class="panel-hint">Danbooru gives a costume, an alt-art or a
+        reimagining its own tag, so each of these is a card in its own
+        right. Click one to jump to it.</p>
+    </div>
+  </div>
+
+  <div id="notepanel" class="panel" hidden>
+    <div class="panel-bg" data-panelclose></div>
+    <div class="panel-box panel-narrow" role="dialog" aria-modal="true"
+         aria-labelledby="note-title">
+      <button class="panel-close" data-panelclose
+              title="Close (Esc)">✕</button>
+      <h2 id="note-title" class="panel-title">Note</h2>
+      <p id="note-sub" class="panel-sub"></p>
+      <textarea id="note-text" class="note-text" maxlength="2000" rows="7"
+                placeholder="Anything worth remembering — a seed that worked, a prompt that didn't, why you kept this one."></textarea>
+      <div class="note-foot">
+        <span id="note-count" class="note-count"></span>
+        <span id="note-state" class="note-state"></span>
+      </div>
+      <div class="panel-actions">
+        <button id="note-save" type="button" class="favbar-btn primary"
+                title="Save (Ctrl+Enter)">Save</button>
+        <button id="note-clear" type="button" class="favbar-btn"
+                title="Remove this note entirely">Clear</button>
+        <button type="button" class="favbar-btn"
+                data-panelclose>Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Backdrop behind the mobile sidebar drawer. -->
   <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
 

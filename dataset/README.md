@@ -29,8 +29,11 @@ drives the gallery's default sort.
 
 **These columns belong to the dataset, not to you.** They are identical
 for every install and are never part of a favourites export or import.
-Your own data — hearts, star ratings, collection folders — lives in
-separate database tables and survives a full rebuild of the catalogue.
+Your own data — hearts, star ratings, notes, collection folders — lives
+in separate database tables and survives a full rebuild of the catalogue.
+Notes in particular are keyed the same way ratings are, so pruning a
+dataset drops the notes of cards that went with it rather than leaving
+orphans.
 
 ## `artists.csv` columns
 
@@ -60,7 +63,9 @@ the sort control hides itself on that page.
 character,copyright,trigger,core_tags,count,url,base_character
 ```
 
-Same ingest rule:
+As with artists, only the columns named here are read on ingest; the
+display name, the image filenames and the search blob are derived from
+them. Every one of the seven is now in use.
 
 - **`trigger`** — the prompt form, `"<character>, <copyright>"`, e.g.
   `hatsune miku, vocaloid`. Note the spaces: underscores belong to
@@ -104,8 +109,14 @@ Two details worth knowing:
   floor. The relationship is real, so it is recorded anyway; treat the
   value as a label rather than a guaranteed link.
 
-**This column is not yet surfaced in the interface.** It is ingested and
-ignored, so the data is ready whenever the presentation work happens.
+**The interface uses this.** Every member of a family carries a `⑂ n`
+badge — the same number whichever card you are looking at, because it
+counts the *other* members — and clicking it opens a thumbnail grid of
+the whole group. A variant additionally shows `↳ Base Name` under its
+name, linking to that card; when the base is not in the catalogue the
+name prints without a link, which is the eleven above.
+
+Artists have no families, so nothing of this appears on that page.
 
 ## Provenance
 

@@ -14,6 +14,7 @@ same file.
 | `core_tags` | yes | Comma-separated danbooru tags. The parser picks out hair / eye / gender tags from this list for facet filters; the rest is shown as the row's tag chips. |
 | `count` | no | Integer popularity score; defaults to 0. Drives the default "count" sort. |
 | `url` | no | External link shown as a chip on the row. |
+| `base_character` | no | Groups costumes and alt-arts into a family. Leave blank for a standalone character; set it to the character's OWN slug to head a family; set it to another character's slug to be a variant of it. See below. |
 
 Filename rule: the image and thumbnail file names are
 `sanitize_filename(trigger) + '.png' / '.webp'` where
@@ -24,9 +25,27 @@ dots/spaces. So `trigger = "hatsune miku, vocaloid"` produces
 Example row:
 
 ```csv
-character,copyright,trigger,core_tags,count,url
-hatsune_miku,vocaloid,"hatsune miku, vocaloid","1girl, aqua eyes, twintails, detached sleeves",103500,https://danbooru.donmai.us/posts?tags=hatsune_miku
+character,copyright,trigger,core_tags,count,url,base_character
+hatsune_miku,vocaloid,"hatsune miku, vocaloid","1girl, aqua eyes, blue eyes, very long hair, aqua hair, long hair, twintails, detached sleeves",120497,https://danbooru.donmai.us/posts?tags=hatsune_miku,hatsune_miku
+racing_miku,vocaloid,"racing miku, vocaloid","1girl, aqua eyes, hair between eyes, blue eyes, aqua hair, very long hair, twintails, black gloves, race queen",1447,https://danbooru.donmai.us/posts?tags=racing_miku,hatsune_miku
 ```
+
+### Variant families
+
+Because a family head stores its own slug in `base_character`, that one
+column identifies the whole group: every member, head included, holds the
+same value. So `racing_miku` and `hatsune_miku` both point at
+`hatsune_miku`, and finding a family is a single indexed lookup rather
+than a walk.
+
+Two things the frontend needs, and neither is stored:
+
+- **how many others are in the group** -- counted at query time, so the
+  number cannot drift out of step with the rows;
+- **the base's display name** -- looked up, and `NULL` when the base is
+  not in the catalogue at all. That is legitimate: a few variants name a
+  parent below the dataset's inclusion floor, so the relationship is real
+  but has no card to link to.
 
 Recognised tag vocabularies (the parser is strict -- anything outside
 these lists stays as a plain tag and doesn't become a facet):

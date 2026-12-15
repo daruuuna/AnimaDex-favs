@@ -103,6 +103,18 @@ def api_collection_update(cid):
             db.rename_collection(conn, cid, body['name'])
         if 'parent_id' in body:
             db.move_collection(conn, cid, body['parent_id'])
+        # A folder gets the same scratchpad as a card. Accepted on the
+        # same PATCH as a rename so the browser has one call to make when
+        # the dialog closes, whether the name, the note or both moved.
+        if 'note' in body:
+            # Length is an input-shape problem, so it is answered here
+            # with a 400. The only thing db raises for is a folder that
+            # is gone, which falls through to the 409 below.
+            note = (body['note'] or '').strip()
+            if len(note) > db.NOTE_MAX_CHARS:
+                return _fail(f'a note can be at most '
+                             f'{db.NOTE_MAX_CHARS} characters')
+            db.set_collection_note(conn, cid, note)
         conn.commit()
     except db.CollectionError as ex:
         conn.rollback()
@@ -111,7 +123,7 @@ def api_collection_update(cid):
         conn.close()
     row = db.get_collection(g.db, cid)
     return _no_store(jsonify(ok=True, id=cid, name=row['name'],
-                             parent_id=row['parent_id']))
+                             note=row['note'], parent_id=row['parent_id']))
 
 
 @collections_bp.route('/api/collections/<int:cid>', methods=['DELETE'])

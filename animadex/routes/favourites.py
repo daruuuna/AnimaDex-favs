@@ -73,46 +73,45 @@ def api_favourite_toggle():
 # ---- backup download --------------------------------------------------
 
 KIND_LABELS = {'characters': 'Character', 'artists': 'Artist'}
-# A row of its own for each folder that holds nothing -- see
-# _empty_collection_paths for why only those need stating.
+# A row of its own for every folder, empty or not -- see
+# _collection_entries for why a note made the old empty-only rule unsafe.
 COLLECTION_LABEL = 'Collection'
 # `url` stays last so an existing spreadsheet keeps its column order, and
 # it is what lets a downloaded file be fed straight back to /import.
 # `favourited` sits up front because it is the column that decides
 # whether a row means "heart this" or merely "this card had state".
 EXPORT_COLUMNS = ('kind', 'favourited', 'name', 'slug', 'trigger',
-                  'copyright', 'rating', 'collections',
+                  'copyright', 'rating', 'note', 'collections',
                   'count', 'added_at', 'url')
 
 
-def _empty_collection_paths(conn, paths):
-    """Folder paths holding nothing, directly or via a descendant.
+def _collection_entries(conn, paths):
+    """Every folder as (path, note), parents before children.
 
-    A non-empty folder needs no row of its own: importing rebuilds it
-    from the `collections` path written on each card filed inside, which
-    names its ancestors too. An empty folder has no card to ride along
-    on, so without an explicit row it would silently vanish on restore.
+    While folders held nothing of their own, only the empty ones needed a
+    row: a non-empty folder is implied by the `collections` path written on
+    each card filed inside it, which names its ancestors too. A note is
+    different -- it belongs to the folder, and no card row can speak for
+    the folder it sits in, so a note on a populated folder would have been
+    silently lost.
+
+    So every folder now states itself. That retires the recursive "does
+    anything live in here" test, and as a side effect the file describes
+    the whole tree rather than its gaps, which makes it readable by eye.
     """
-    children, occupied = {}, set()
-    for r in conn.execute('SELECT id, parent_id FROM collections'):
-        children.setdefault(r['parent_id'], []).append(r['id'])
-    for r in conn.execute(
-            'SELECT DISTINCT collection_id FROM collection_members'):
-        occupied.add(r['collection_id'])
-
-    def holds(cid):
-        return cid in occupied or any(holds(k) for k in children.get(cid, []))
-
-    return sorted((paths[i] for i in paths if not holds(i)),
-                  key=str.casefold)
+    return sorted(
+        ((paths.get(r['id'], '?'), r['note'])
+         for r in conn.execute('SELECT id, note FROM collections')),
+        key=lambda p: str.casefold(p[0]))
 
 
 def _export_rows(conn):
     """All userland state, one row per card.
 
-    The row set is favourites UNION filed, not favourites alone: a card
-    sitting in a folder but never hearted is still yours, and a backup
-    that skipped it would lose the filing on restore.
+    The row set is everything carrying personal state -- hearted, filed,
+    rated or noted -- not favourites alone. A card holding only one of
+    those is still yours, and a backup that skipped it would lose that
+    one thing on restore; see db._PERSONAL_STATE.
 
     `rating` is ordinary stars (4.5), not the stored half-step integer,
     so the file reads naturally. `collections` is a ';'-separated list of
@@ -121,6 +120,9 @@ def _export_rows(conn):
 
     Nothing catalogue-side rides along: uniqueness in particular belongs
     to the dataset rather than to the user, so it is never exported.
+
+    `note` is the user's own scratchpad, and rides on both kinds of row:
+    the card's, and the folder's.
     """
     paths = db.collection_path_map(conn)
     members = db.collections_for(conn)
@@ -136,6 +138,7 @@ def _export_rows(conn):
             'copyright':   r['copyright'],
             'rating':      ('' if r['rating'] is None
                             else db.stars_from_db(r['rating'])),
+            'note':        r['note'] or '',
             'collections': ';'.join(
                 sorted(paths.get(i, '?') for i in ids)),
             'count':       r['count'],
@@ -143,15 +146,12 @@ def _export_rows(conn):
             'url':         entry_url(r['kind'], r['slug']),
         }
 
-    hearted = set()
-    for r in db.list_favourites(conn):
-        hearted.add((r['kind'], r['slug']))
-        yield row(r, 'yes')
-    for r in db.list_filed(conn):
-        if (r['kind'], r['slug']) not in hearted:
-            yield row(r, 'no')
-    for path in _empty_collection_paths(conn, paths):
-        yield {'kind': COLLECTION_LABEL, 'name': path, 'slug': path}
+    hearted = {(r['kind'], r['slug']) for r in db.list_favourites(conn)}
+    for r in db.list_personal(conn):
+        yield row(r, 'yes' if (r['kind'], r['slug']) in hearted else 'no')
+    for path, note in _collection_entries(conn, paths):
+        yield {'kind': COLLECTION_LABEL, 'name': path, 'slug': path,
+               'note': note}
 
 
 def _export_csv(conn):

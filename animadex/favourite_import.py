@@ -52,8 +52,10 @@ KIND_BY_LABEL = {
     'artist': 'artists', 'artists': 'artists',
 }
 
-# Rows that declare a folder rather than a card. Only empty folders need
-# saying; the rest are implied by the `collections` column on their cards.
+# Rows that declare a folder rather than a card. Every folder now states
+# itself, because a folder can hold a note and no card row can carry one
+# on its behalf. Files written before that rule listed only the empty
+# folders, which still imports: the rest are implied by the cards inside.
 COLLECTION_LABELS = {'collection', 'collections', 'folder', 'folders'}
 
 MAX_BYTES = 5 * 1024 * 1024      # a 196-entry export is ~18 KB; be generous
@@ -137,7 +139,10 @@ def _entries_from_csv(text: str) -> list[tuple]:
         # Every other folder is implied by the cards filed inside it.
         if label in COLLECTION_LABELS:
             path = col(row, 'name') or col(row, 'slug')
-            out.append((None, path, path, {'collection': True}))
+            extra = {'collection': True}
+            if col(row, 'note'):
+                extra['note'] = col(row, 'note')
+            out.append((None, path, path, extra))
             continue
         kind, slug = classify_url(col(row, 'url'))
         if kind is None:
@@ -149,6 +154,8 @@ def _entries_from_csv(text: str) -> list[tuple]:
         extra = {}
         if col(row, 'rating'):
             extra['rating'] = col(row, 'rating')
+        if col(row, 'note'):
+            extra['note'] = col(row, 'note')
         if col(row, 'collections'):
             extra['collections'] = [c.strip()
                                     for c in col(row, 'collections').split(';')
@@ -244,7 +251,7 @@ def import_entries(conn, entries, replace=False, now=None) -> dict:
     now = now or datetime.now(timezone.utc)
     summary = {'added': 0, 'existing': 0, 'duplicate': 0,
                'unknown': 0, 'unknown_slugs': [], 'total': 0,
-               'ratings': 0, 'filings': 0, 'folders': 0,
+               'ratings': 0, 'notes': 0, 'filings': 0, 'folders': 0,
                'unresolved': []}
 
     with conn:                          # one transaction for the whole import
@@ -261,10 +268,21 @@ def import_entries(conn, entries, replace=False, now=None) -> dict:
             # to exist afterwards even though no card names it.
             if extra.get('collection'):
                 try:
-                    if db.resolve_collection_path(conn, slug):
-                        summary['folders'] += 1
+                    cid = db.resolve_collection_path(conn, slug)
                 except db.CollectionError:
+                    cid = None
+                if not cid:
                     summary['unknown'] += 1
+                    continue
+                # Only a stated note is written. A file from before folder
+                # notes existed says nothing, and silence should not erase
+                # something the install already has.
+                if extra.get('note'):
+                    try:
+                        db.set_collection_note(conn, cid, extra['note'])
+                    except db.CollectionError:
+                        pass
+                summary['folders'] += 1
                 continue
 
             if kind not in db.FAV_TABLES or not slug:
@@ -293,6 +311,12 @@ def import_entries(conn, entries, replace=False, now=None) -> dict:
                         summary['ratings'] += 1
                 except Exception:
                     pass          # a bad value must not fail the import
+            if extra.get('note'):
+                try:
+                    if db.set_note(conn, kind, known, extra['note']):
+                        summary['notes'] += 1
+                except ValueError:
+                    pass          # over-long or odd: keep the rest intact
             for path in extra.get('collections') or []:
                 try:
                     cid = db.resolve_collection_path(conn, path)
