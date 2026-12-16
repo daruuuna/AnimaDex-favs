@@ -2,43 +2,64 @@
 
 AnimaDex is a pretty great tool to have when you want to know what artist/character is in
 Anima's dataset at a quick glance, and it's very nice to have a premade project you can
-just deploy. However, upstream hasn't been touched in months, and the public website has
-a few features I want that do not exist on the self-hosted version - specifically,
+just deploy. However, upstream hasn't been touched in months, and the public website had
+a few features I wanted that do not exist on the self-hosted version - specifically,
 the inclusion of the favourites list. after opening an issue on the original repo
 months back and getting no reply, I got tired of waiting and set my copy of
-Qwen3.8-Flash-Next to work on the repo over a few hours. these are the results.
+Qwen3.8-Flash-Next to work on the repo over a few hours. these are the results:
 
-included for the time being is:
 - single-user favourites;
 - a filter function in said favourites for artists/characters only (a feature that is
 somehow missing from the public site);
 - the ability to take the exported text or csv files from the public site and import them
-into this fork, retaining the original added-to-favourites ordering
+into this fork, retaining the original added-to-favourites ordering;
+- a complete dataset rework, pulled from various sources and built from scratch, to have as
+comprehensive a snapshot of the contents of the base Anima model as can be gleaned without
+a full dump of the model's training data (detailed in **[dataset/README.md](dataset/README.md)**;
+- the actual inclusion of that dataset without the need to connect to an unknown third-party
+host, something which upstream declined to do for some reason;
+- character cards display variants of that card if they exist in the included dataset;
+- half-step star ratings on cards, from 0 to 5;
+- nestable collections/folders for cards, agnostic of category;
+- free-text notes on any card or folder
+- a complete rework of the image generation script, to be used alongside an existing comfyui
+install (WIP)
+
 
 I did not replicate the multi-user functionality because I am the only one who will ever
 access my instance of AnimaDex, nor are any features related to multi-user replicated
-here (favourites only, no likes, no upvotes/downvotes). that being said, I might add
-the favourite ratings/collections or something later, since I find myself returning
-to certain artists or characters over others, but for now this is a good start. this was
-tested with the full-sized dataset pull from the public site and all appears to work fine
+here: no likes, no upvotes/downvotes, nothing crowd-sourced. in fact, much effort has been
+done to outright strip anything involving public/multi-user deployment in this fork (it was
+an unmitigated mess as it turns out). everything personal in this build (hearts, ratings,
+notes, filings, basically everything not built into the database upon running the install
+script) is single-user by design and exportable/importable
 
-the original readme is printed below, with the inclusions of a section on Favourites
+the original readme is printed below, with sections added for all of the above. note that
+certain features, in particular anything involving connecting to upstream's public instance,
+have been retained BUT are not part of the purpose of this fork nor is it recommended that
+they be used in this fork. generate your own images with the included dataset if you can,
+since the files pulled from the public site are not at all accurate to what is actually
+found within Anima
 
 ## AnimaDex
 
 Self-hosted, searchable gallery for AI-generated anime character and
-artist references. Flask backend, vanilla JS frontend, SQLite storage,
-zero external dependencies for the core feature set.
+artist references. Flask backend, vanilla JS frontend, SQLite storage.
+The whole thing needs two Python packages -- Flask and Pillow -- and no
+external service: no database server, no cache, no network access.
 
 Built around three datasets:
 
 - **Characters** -- one entry per character with faceted filters
   (copyright, hair colour, hair length, eye colour, gender) and text
   search. Characters that are costumes or alt-arts of the same person
-  are linked as a family; see [Variant families](#variant-families).
+  are linked as a family; see
+  [Character variant families](#character-variant-families).
 - **Artists** -- one entry per artist, searchable by name.
-- **Copyrights** -- a browse view derived from the characters dataset,
-  with 2x2 collage thumbnails per series.
+- **Copyrights** -- a browse view derived from the characters dataset.
+  Each series gets a collage thumbnail built from its four most-posted
+  characters, falling back to a simpler layout where the series is
+  smaller than that.
 
 ## Quick start
 
@@ -49,7 +70,7 @@ cd AnimaDex
 ./run.sh           # serves on http://127.0.0.1:5000
 ```
 
-Windows:
+Windows (untested with this fork's changes, I don't use Windows GOOD LUCK!):
 
 ```bat
 git clone https://github.com/daruuuna/AnimaDex-favs
@@ -58,17 +79,21 @@ install.bat
 run.bat
 ```
 
+Keeping it up after you close the terminal -- a user-level systemd
+service, so it survives logout and reboot -- is
+**[docs/deploying.md](docs/deploying.md)**.
+
 On first run the installer builds the database from the CSVs committed
-in `dataset/` -- 36,492 characters and 42,509 artists -- and copies the
+in `dataset/` -- 31,654 characters and 42,509 artists -- and copies the
 starter thumbnails into your configured `data_dir`. No network access
 and no account are needed: the catalogue ships with the repo.
 
 Only a few dozen images ship that way, so most tiles render without a
-preview until you supply your own -- see `docs/pipeline.md` for
+preview until you supply your own -- see `scripts/README.md` for
 generating them, and `docs/data-format.md` if you want to swap in a
 different CSV.
 
-### Clone the public dataset
+### Clone the public dataset (NOT RECOMMENDED)
 
 You don't have to build your own dataset — you can pull the live catalogue
 straight from [animadex.net](https://animadex.net). Sign in there, open
@@ -82,10 +107,11 @@ import.bat         :: Windows
 ./import.sh         # macOS / Linux
 ```
 
-It downloads the character/artist metadata + thumbnails (full-res images
-optional) and ingests them locally. First run is a full import; later runs
-fetch only what changed. See **[docs/import-from-site.md](docs/import-from-site.md)**
-for the details.
+It downloads the character/artist metadata, the per-series collage
+thumbnails, and your choices of full-res images, then ingests it all
+locally. First run is a full import; later runs fetch only what changed.
+See **[docs/import-from-site.md](docs/import-from-site.md)** for the
+details.
 
 ## Configuration
 
@@ -94,8 +120,11 @@ One unified file: `config.toml`. The installer creates it from
 
 - `[paths].data_dir` -- where the SQLite DB and image folders live.
   Defaults to `../animadex-data` so user data stays out of git.
-- `[cache].*` -- HTTP `max-age` per route group. Defaults are 0
-  (instant updates during dev); raise for production.
+- `[cache].*` -- HTTP `max-age` per route group. HTML and JSON default
+  to 0 so edits show up immediately during development; images and
+  thumbnails default to a week, which is safe because every image URL is
+  cache-busted whenever its file changes. Raise the first two for a
+  public deploy.
 
 Any value can also be overridden by an environment variable named
 `ANIMADEX_<SECTION>_<KEY>` (e.g. `ANIMADEX_SERVER_PORT=8080`).
@@ -165,8 +194,8 @@ exclusion list — "artists to skip," for instance — and the
 
 - **▤ Collections** on a tile opens a picker with the tree; tick to file.
 - **Select multiple** ticks tiles so a whole batch can be filed at once.
-- **▤ n** on any tile, anywhere, counts the folders it is in; hover for
-  the paths.
+- **▤ n** on any tile, anywhere, counts the folders it is filed in
+  directly -- not the ones above them; hover for the full paths.
 - Deleting a folder flattens it: contents move up, nothing is discarded.
 
 ## Ratings
@@ -226,54 +255,39 @@ never interprets it and never searches it.
   picker. (Rename now reads **Aa**, because that pencil meant *note*
   everywhere else and two of them in one row was asking for confusion.)
 
-Notes are capped at 2,000 characters, and line breaks are kept. They are
-backed up and restored with everything else -- see
-[docs/favourites.md](docs/favourites.md).
-
-## Pipeline
-
-The `python -m animadex pipeline <csv>` command processes a CSV
-row-by-row. For each row it:
-
-1. Upserts the row into SQLite.
-2. Generates the full image via ComfyUI -- if `generation.workflow_file`
-   is set and the file is missing. Otherwise the orchestrator notes the
-   path and moves on, so you can drop your own renders in by hand.
-3. Builds the WebP thumbnail if missing or stale.
-4. Stamps `image_version` so the web app cache-busts URLs that change.
-
-Each step is idempotent. Re-running on a row that's already fully
-processed does no work; delete a thumbnail and re-run to rebuild just
-that thumbnail.
-
-```bash
-# Process all rows
-python -m animadex pipeline data/characters.csv --mode characters
-
-# Just one row (handy when you re-render one image)
-python -m animadex pipeline data/characters.csv --mode characters \
-    --rows hatsune_miku
-
-# Preview the plan without writing anything
-python -m animadex pipeline data/characters.csv --mode characters \
-    --dry-run --limit 5
-```
-
-See `docs/pipeline.md` for plugging in your own image generator.
+Notes are capped at 2,000 characters, and line breaks are kept. They ride
+along in the favourites CSV backup and are restored with it -- see
+[docs/collections.md](docs/collections.md).
 
 ## Optional: image generation
 
-AnimaDex renders nothing by itself -- it serves the images you put in
-its data folder. If you want the pipeline to (re)generate them, install
-the ComfyUI client deps and point `[generation].workflow_file` at your
-own workflow JSON:
+AnimaDex renders nothing by itself -- it serves whatever image files are
+sitting in its data folders, and has no opinion about how they got there.
+`scripts/generate_images.py` is the optional way to make them: hand it a
+ComfyUI workflow with an `{{ARTIST}}` marker placed among the tags and it
+walks the dataset one entry at a time, filing each render where the site
+looks for it.
 
 ```bash
-pip install -r requirements-generation.txt
+# five images to look at before committing to a long run
+python scripts/generate_images.py --kind artist --target thumbs --test 5
+
+# one bad render you spotted while browsing
+python scripts/generate_images.py --kind artist --target thumbs \
+    --only "hammer (sunset beach)"
 ```
 
-Without it the pipeline still ingests rows and builds thumbnails, and
-simply tells you which image files it expects. See `docs/pipeline.md`.
+It needs nothing installed. The script speaks ComfyUI's HTTP API using
+only the Python standard library, so it also runs on a machine that just
+has this repository checked out -- a different GPU box, say, generating
+thumbnails to ship over to the server.
+
+ComfyUI itself is a precondition rather than something this project
+provisions: it is expected to be running already, locally or on another
+host, and you just point `[generation].comfyui_url` at it. Nothing here
+starts it, stops it, or installs models for it.
+
+See `scripts/README.md` for the full set of options.
 
 ## Architecture
 
@@ -283,7 +297,7 @@ animadex/                Python package
   config.py              TOML loader + env override
   db.py                  SQLite layer (sqlite3, no ORM)
   schema.sql             Tables, indices
-  images.py              URL builders, ?v= cache-busting
+  images.py              URL builders, image paths
   ratelimit.py           Per-IP sliding-window limiter
   gzip_mw.py             Response compression
   favourite_import.py    Reading an exported favourites list
@@ -294,25 +308,24 @@ animadex/                Python package
     sitemap.py           /sitemap.xml
     favourites.py        /api/favourites*  (personal hearted list)
     ratings.py           /api/ratings*     (personal star ratings)
+    notes.py             /api/notes*       (personal scratchpad text)
     collections.py       /api/collections* (personal folder tree)
   pipeline/              Data ingestion + image work
-    orchestrator.py      Per-row driver
     ingest.py            CSV -> SQLite upsert
     thumbnails.py        WebP builds + copyright collages
-    generation.py        Shell out to scripts/generate_dataset.py
   templates/  static/
 
 scripts/                 Standalone scripts (not on the Python path)
-  generate_dataset.py    ComfyUI driver -- replace with your own
-  clean_explicit_tags.py CSV tag-pruning helper
+  generate_images.py     ComfyUI driver; walks the dataset
+  import_from_site.py    Pull the hosted animadex.net catalogue in
 
 dataset/                 Catalogue CSVs + starter thumbnails (committed)
-docs/                    Configuration, favourites, collections, pipeline
+docs/                    Configuration, importing, favourites,
+                         collections, deploying
 ```
 
-The Python package is self-contained. Image folders, the SQLite DB,
-and downloaded models all live under `paths.data_dir` -- not inside
-the repo -- so `git status` stays clean.
+The Python package is self-contained. Image folders and the SQLite DB
+live under `paths.data_dir` as defined in your `config.toml` file.
 
 ## License
 
