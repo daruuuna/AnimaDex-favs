@@ -587,14 +587,12 @@ def existing_render(out_stem: str) -> str | None:
 
 
 def run_one(comfy: ComfyUI, client_id: str, workflow: dict,
-            out_path: str, args, exact_name: bool = False) -> str:
+            out_path: str, args) -> str:
     """Submit, wait, download, file.  Returns the saved extension.
 
-    Normally `out_path` is a stem and the extension ComfyUI actually wrote
-    is appended, so a workflow that saves PNG lands as PNG without the
-    script knowing in advance.  `exact_name` is for callers that pass a
-    complete filename -- the web app's single-image regenerate -- and want
-    the bytes placed at exactly that path.
+    `out_path` is a stem: the extension ComfyUI actually wrote gets
+    appended, so a workflow saving PNG lands as PNG and one saving WebP
+    lands as WebP, without the script having guessed beforehand.
     """
     prompt_id = comfy.queue(workflow, client_id)
 
@@ -628,7 +626,7 @@ def run_one(comfy: ComfyUI, client_id: str, workflow: dict,
     data = comfy.fetch_image(image)
 
     ext = os.path.splitext(image["filename"])[1].lower() or ".png"
-    final_path = out_path if exact_name else out_path + ext
+    final_path = out_path + ext
     os.makedirs(os.path.dirname(final_path) or ".", exist_ok=True)
     tmp = final_path + ".part"
     with open(tmp, "wb") as f:
@@ -733,12 +731,6 @@ def parse_args(argv=None):
     p.add_argument("--check", action="store_true",
                    help="Convert the workflow, show it, and let ComfyUI "
                         "validate it, then exit. Nothing is generated.")
-    # ---- single-image mode, used by the web app's dev 'Regenerate' tool ----
-    p.add_argument("--out", metavar="PATH",
-                   help="Generate exactly one image to this path and exit")
-    p.add_argument("--tags",
-                   help="With --out: the literal text to substitute for the "
-                        "marker, instead of walking the dataset")
     return p.parse_args(argv)
 
 
@@ -762,16 +754,15 @@ def resolve_workflow(args, cfg: dict, kind: str, target: str) -> tuple[str, str]
     render and a full-sized render are different files by construction --
     different resolution, different quality settings, often a different
     save node. config.toml is the normal place to say which; --workflow
-    overrides it for a one-off, which is also how the web app drives it.
+    overrides it for a one-off.
     """
     gen = cfg.get("generation") or {}
     candidates = []
     if args.workflow:
         candidates.append((args.workflow, "--workflow"))
-    if not args.out:
-        key = f"workflow_{kind}_{target}"
-        if gen.get(key):
-            candidates.append((gen[key], f"config.toml [generation].{key}"))
+    key = f"workflow_{kind}_{target}"
+    if gen.get(key):
+        candidates.append((gen[key], f"config.toml [generation].{key}"))
     if gen.get("workflow_file"):
         candidates.append((gen["workflow_file"],
                            "config.toml [generation].workflow_file"))
@@ -869,11 +860,8 @@ def run(args) -> int:
     log(f"           connected, ComfyUI {version}")
 
     # Decided before the workflow is chosen, because which file applies
-    # depends on it. A single-image call has an explicit destination
-    # already, so it must not stop and ask.
-    if args.out:
-        target = args.target or "fulls"
-    elif args.target:
+    # depends on it.
+    if args.target:
         target = args.target
     elif args.dry_run:
         target = "thumbs"
@@ -923,26 +911,7 @@ def run(args) -> int:
         log("save node  none found -- ComfyUI may still run this, but no "
             "file will come back")
 
-    # ---- single-image mode ------------------------------------------------
-    if args.out:
-        if not args.tags:
-            raise Fail("--out needs --tags as well")
-        if args.check:
-            raise Fail("--check and --out do not go together")
-        one = apply_artist(workflow, marker, args.tags)
-        os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-        log(f"\ngenerating one image -> {args.out}")
-        ext = run_one(comfy, str(uuid.uuid4()), one, args.out, args,
-                      exact_name=True)
-        want = os.path.splitext(args.out)[1].lower()
-        if want and ext and want != ext:
-            log(f"  note: the workflow saves {ext} but this destination is "
-                f"{want}. The bytes are {ext} inside a {want} file, which "
-                f"browsers and the web app will not render correctly.")
-        log(f"saved      {args.out}")
-        return 0
-
-    # ---- batch mode -------------------------------------------------------
+    # ---- where the output goes --------------------------------------------
     log(f"target     {target} -> {TARGETS[target]['subdir']}/")
 
     out_dir = args.out_dir

@@ -2,7 +2,7 @@
 
 Standalone helper scripts that live outside the `animadex` Python
 package. They are not imported by the web app; they're tools you run
-by hand (or get shelled out to by the orchestrator).
+by hand.
 
 ## `generate_images.py`
 
@@ -79,18 +79,18 @@ so a transient HTTP error is not permanent.
 override them for a one-off. Run `--dry-run` and the first lines report
 which source each value came from.
 
-### The contract with the web app
+### Nothing in the web app calls this
 
-The pipeline orchestrator shells out to this script when
-`[generation].workflow_file` is configured, using single-image mode:
-`--out <path> --tags <text>`. If you don't use ComfyUI, replace this
-file with your own generator -- see `docs/pipeline.md`. As long as your
-replacement:
+The generator is deliberately external. AnimaDex serves whatever image
+files happen to be sitting in its data folders and has no opinion about
+how they got there -- delete this script, or never run it, and the site
+works exactly as well. The only coupling is a `[generation]` section of
+`config.toml` that this script reads for convenience, because you
+probably already filled the file in.
 
-- accepts `--out <path>` and writes the image at exactly that path,
-- returns exit code 0 on success,
-
-the orchestrator doesn't care what's inside.
+So if you would rather render with something else entirely, that is not a
+replacement you have to slot into a contract. It is just how you came to
+have the files.
 
 ## `import_from_site.py`
 

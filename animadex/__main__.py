@@ -2,7 +2,6 @@
 
 Subcommands:
     serve       Start the Flask web app.
-    pipeline    Per-row pipeline driver (ingest + generate + thumb).
     build-db    CSV -> SQLite upsert in bulk (no image work).
     build-thumbs Build any missing thumbnails / copyright collages.
     import-favourites  Heart everything in an exported favourites file.
@@ -29,19 +28,6 @@ def _cmd_serve(args):
     # by someone trying it out by hand.
     app.run(host=cfg.server.host, port=cfg.server.port,
             debug=bool(cfg.server.debug or args.dev), threaded=True)
-
-
-def _cmd_pipeline(args):
-    from .pipeline.orchestrator import run_csv
-    cfg = load_config()
-    ensure_dirs(cfg)
-    only = (s.strip() for s in args.rows.split(',')) if args.rows else None
-    only = [s for s in only if s] if only else None
-    summary = run_csv(cfg, args.csv, args.mode,
-                       limit=args.limit, only_slugs=only,
-                       dry_run=args.dry_run)
-    print(f'\nProcessed {summary["processed"]} rows, failed '
-          f'{summary["failed"]}.')
 
 
 def _cmd_build_db(args):
@@ -133,19 +119,6 @@ def main(argv=None):
                         'tracebacks in the browser. Overrides '
                         '[server].debug without editing it.')
     s.set_defaults(func=_cmd_serve)
-
-    s = sub.add_parser('pipeline',
-                       help='Per-row pipeline (ingest + image + thumb).')
-    s.add_argument('csv', help='Path to a characters or artists CSV.')
-    s.add_argument('--mode', choices=('characters', 'artists'),
-                   required=True)
-    s.add_argument('--limit', type=int, default=0,
-                   help='Stop after N rows (0 = all).')
-    s.add_argument('--rows',
-                   help='Comma-separated slugs to process; others skipped.')
-    s.add_argument('--dry-run', action='store_true',
-                   help='Print the plan, run nothing.')
-    s.set_defaults(func=_cmd_pipeline)
 
     s = sub.add_parser('build-db',
                        help='Bulk CSV -> SQLite upsert; no image work.')

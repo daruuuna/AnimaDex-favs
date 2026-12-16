@@ -51,8 +51,8 @@ class Cache:
     landing_seconds:   int = 0
     character_seconds: int = 0
     api_seconds:       int = 0
-    image_seconds:     int = 604800
-    thumb_seconds:     int = 604800
+    image_seconds:     int = 0
+    thumb_seconds:     int = 0
 
 
 @dataclass

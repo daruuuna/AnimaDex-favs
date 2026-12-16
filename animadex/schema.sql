@@ -1,9 +1,10 @@
 -- AnimaDex SQLite schema.
 --
 -- Two main datasets share one DB file: characters (with multi-valued
--- `traits`) and artists. image_version is bumped whenever the pipeline
--- (re)builds a row's full image or thumbnail; the web layer appends
--- ?v=<image_version> to every image URL so caches refresh on change.
+-- `traits`) and artists. An image is addressed purely by filename, so a
+-- row records only the names it expects on disk -- there is no version
+-- stamp, which means replacing a file on disk is immediately what the
+-- site serves.
 
 CREATE TABLE IF NOT EXISTS characters (
     character      TEXT PRIMARY KEY,    -- danbooru-style slug
@@ -29,8 +30,7 @@ CREATE TABLE IF NOT EXISTS characters (
     url            TEXT NOT NULL DEFAULT '',
     imgname        TEXT NOT NULL,
     thumbname      TEXT NOT NULL,
-    search_blob    TEXT NOT NULL,
-    image_version  INTEGER NOT NULL DEFAULT 0
+    search_blob    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_char_count
     ON characters(count DESC, name_lower);
@@ -59,7 +59,6 @@ CREATE TABLE IF NOT EXISTS artists (
     imgname       TEXT NOT NULL,
     thumbname     TEXT NOT NULL,
     search_blob   TEXT NOT NULL,
-    image_version INTEGER NOT NULL DEFAULT 0,
     -- Uniqueness: how far an artist's style sits from generic anime
     -- aesthetics, as measured by the Anima-Style-Explorer project.
     -- `uniqueness_score` is the raw upstream value (0-100, heavily
@@ -83,14 +82,6 @@ CREATE INDEX IF NOT EXISTS idx_artist_name ON artists(name_lower);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
-);
-
--- Per-filename version for copyright collage thumbnails. Copyrights are
--- a GROUP BY on characters.copyright -- they don't have their own row
--- to hold an image_version, so the side table fills that gap.
-CREATE TABLE IF NOT EXISTS copyright_versions (
-    filename TEXT PRIMARY KEY,
-    version  INTEGER NOT NULL
 );
 
 -- Personal favourites: the things you hearted. AnimaDex is single-user

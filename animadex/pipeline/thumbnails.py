@@ -1,6 +1,10 @@
-"""Thumbnail builder. Single-file and bulk modes; the orchestrator
-uses single-file (no pool overhead for one image) while the standalone
-CLI uses a ProcessPoolExecutor for batched rebuilds."""
+"""Thumbnail builder: a full image in, a proportionally scaled WebP out.
+
+Two callers, hence two entry points. The web route builds one file on
+demand when a thumbnail is missing but its full image exists -- no pool,
+since a single image is not worth the fork. The `build-thumbs` CLI
+rebuilds everything outstanding through a ProcessPoolExecutor.
+"""
 
 from __future__ import annotations
 

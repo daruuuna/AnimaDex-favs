@@ -1,9 +1,9 @@
 """URL + filesystem helpers for image serving.
 
-The `?v=<image_version>` query string on every image URL is how
-AnimaDex cache-busts CDNs and browsers when a row's image is
-(re)generated. A version of 0 -- the schema default -- emits the bare
-URL so caches don't see a meaningless `?v=0` on every page load.
+An image URL is the plain path to the file, with no query string: an
+entry's image is whatever currently sits at that name, so swapping the
+file is the whole update. Staleness is handled by HTTP revalidation in
+`routes/api_images.py`, not by a version number stored in the database.
 """
 
 from __future__ import annotations
@@ -116,18 +116,12 @@ def copyright_thumb_filename(slug: str) -> str:
 
 # ---- URL builders (used by serializers and templates) ------------------
 
-def _versioned(url: str, version: int | None) -> str:
-    """Append ?v=<int> to a URL unless version is falsy (0 / None)."""
-    v = int(version or 0)
-    return f'{url}?v={v}' if v else url
+def thumb_url(mode: str, slug: str) -> str:
+    return f'/thumb/{mode}/{quote(slug, safe="()")}'
 
 
-def thumb_url(mode: str, slug: str, version: int | None = 0) -> str:
-    return _versioned(f'/thumb/{mode}/{quote(slug, safe="()")}', version)
-
-
-def img_url(mode: str, slug: str, version: int | None = 0) -> str:
-    return _versioned(f'/img/{mode}/{quote(slug, safe="()")}', version)
+def img_url(mode: str, slug: str) -> str:
+    return f'/img/{mode}/{quote(slug, safe="()")}'
 
 
 # Kept unescaped because the hosted site's own exports do the same, and
@@ -150,11 +144,10 @@ def entry_url(mode: str, slug: str) -> str:
     return f'/c/{quote(slug, safe=_SLUG_SAFE)}'
 
 
-# ---- API serializers (image_version-aware) -----------------------------
+# ---- API serializers ---------------------------------------------------
 
 def serialize_character(row) -> dict:
     slug = row['character']
-    v = row['image_version'] if 'image_version' in row.keys() else 0
     return {
         'slug': slug,
         'name': row['name'],
@@ -166,8 +159,8 @@ def serialize_character(row) -> dict:
                  if t.strip()],
         'count': row['count'],
         'url': row['url'],
-        'thumb_url': thumb_url('characters', slug, v),
-        'img_url':   img_url(  'characters', slug, v),
+        'thumb_url': thumb_url('characters', slug),
+        'img_url':   img_url(  'characters', slug),
         'has_image': True,
         'rating': _rating(row),
         'note': _note(row),
@@ -177,15 +170,14 @@ def serialize_character(row) -> dict:
 
 def serialize_artist(row) -> dict:
     slug = row['artist']
-    v = row['image_version'] if 'image_version' in row.keys() else 0
     return {
         'slug': slug,
         'name': row['name'],
         'trigger': row['trigger'],
         'count': row['count'],
         'url': row['url'],
-        'thumb_url': thumb_url('artists', slug, v),
-        'img_url':   img_url(  'artists', slug, v),
+        'thumb_url': thumb_url('artists', slug),
+        'img_url':   img_url(  'artists', slug),
         'has_image': True,
         'rating': _rating(row),
         'note': _note(row),
@@ -199,7 +191,6 @@ def serialize_favourite(row) -> dict:
     tile instead of inventing a third look."""
     kind = row['kind']
     slug = row['slug']
-    v = row['image_version'] if 'image_version' in row.keys() else 0
     return {
         'slug': slug,
         'kind': kind,
@@ -212,8 +203,8 @@ def serialize_favourite(row) -> dict:
         'url': row['url'],
         'copyright': row['copyright'],
         'copyright_name': row['copyright_name'],
-        'thumb_url': thumb_url(kind, slug, v),
-        'img_url':   img_url(  kind, slug, v),
+        'thumb_url': thumb_url(kind, slug),
+        'img_url':   img_url(  kind, slug),
         'has_image': True,
         'favourited': True,
         'added_at': row['fav_created'],
@@ -247,19 +238,14 @@ def collection_paths_for(conn, results, default_kind=None):
     return results
 
 
-def serialize_copyright(row, conn=None) -> dict:
-    """Copyrights are derived from a GROUP BY, so their version lives
-    in a side-table. Pass `conn` to look it up; omit for version=0."""
-    from . import db
+def serialize_copyright(row) -> dict:
+    """A copyright is a GROUP BY over characters rather than a stored row,
+    so there is nothing per-entry to look up here."""
     slug = row['value']
-    version = 0
-    if conn is not None:
-        version = db.copyright_version(conn,
-                                       copyright_thumb_filename(slug))
     return {
         'slug': slug,
         'name': row['label'],
         'count': row['n'],
-        'thumb_url': thumb_url('copyrights', slug, version),
+        'thumb_url': thumb_url('copyrights', slug),
         'has_image': True,
     }

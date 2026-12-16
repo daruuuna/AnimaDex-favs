@@ -1,4 +1,7 @@
-"""The data pipeline: ingest CSV rows, then generate/build images.
-Each step is independently callable so the
-orchestrator can run them per row, and so a user can invoke a single
-step from the CLI when that's all they need."""
+"""The two things this app does with data: read a catalogue CSV into
+SQLite, and turn a full image into the thumbnail the gallery serves.
+
+Both are plain functions with no orchestration layer between them and
+the CLI -- `build-db` and `build-thumbs` call them directly. Making the
+images themselves is not this package's business: that is
+`scripts/generate_images.py`, which is deliberately external."""

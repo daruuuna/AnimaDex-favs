@@ -1,6 +1,6 @@
-"""CSV -> SQLite ingest. Single-row callable; the orchestrator uses
-`upsert_one()` per row, and the standalone `build-db` CLI command
-batches through a whole CSV with a single transaction."""
+"""CSV -> SQLite ingest. `upsert_one()` handles a single row, which is
+what the bulk `build-db` CLI command loops over in one transaction --
+and what `scripts/import_from_site.py` reuses for the same job."""
 
 from __future__ import annotations
 

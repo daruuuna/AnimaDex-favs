@@ -171,6 +171,6 @@ def api_copyright_search():
     resp = jsonify(
         total=total, page=page, page_size=page_size,
         pages=(total + page_size - 1) // page_size,
-        results=[serialize_copyright(r, g.db) for r in rows],
+        results=[serialize_copyright(r) for r in rows],
     )
     return _api_cache_header(resp)

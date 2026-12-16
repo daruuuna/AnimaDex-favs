@@ -67,23 +67,22 @@ thumb_quality = 82            # 0-100 WebP quality
 landing_seconds   = 0
 character_seconds = 0
 api_seconds       = 0
-image_seconds     = 604800
-thumb_seconds     = 604800
+image_seconds     = 0
+thumb_seconds     = 0
 ```
 
-`max-age` per response group. Defaults are tuned for **local dev** --
-zero on HTML/JSON so changes are visible immediately. For a public
-deploy, raise them. Suggested production values:
+`max-age` per response group. Everything defaults to zero: this is a
+private install, so a page should show what the database and the
+filesystem actually hold rather than what a cache remembered.
 
-```toml
-landing_seconds   = 300       # 5 min
-character_seconds = 3600      # 1 hour
-api_seconds       = 60        # 1 min
-```
+An image URL carries no version stamp, so replacing a file leaves the URL
+unchanged. At `0` the browser re-asks on every load, and an image that
+has not changed answers `304 Not Modified` with no body -- immediate, and
+cheap. A positive value buys fewer round trips and costs promptness: a
+swapped image then shows up as late as that many seconds.
 
-Images stay at 604800 (one week) because every URL is cache-busted
-with `?v=<image_version>` whenever the underlying file changes -- a
-new version is a new cache key, so long TTLs are safe.
+If you do put this behind a proxy for a lot of visitors, raising the
+HTML/JSON values is the first thing worth doing.
 
 ### `[ratelimit]`
 
@@ -115,10 +114,10 @@ workflow_character_fulls  = ""
 never starts or stops one, so on a machine where ComfyUI listens on a
 non-default port -- or on a different box entirely -- this is the knob.
 
-When `workflow_file` is empty, the pipeline orchestrator skips the
-"render image" step and just notes any missing images so you can drop
-them in by hand. Set it to a ComfyUI workflow JSON path to wire up
-automated generation -- see `docs/pipeline.md`.
+Nothing in the web app renders images; it serves whatever files are in
+the data folders. This section is read by `scripts/generate_images.py`
+alone. `workflow_file` is the fallback it uses when no kind-and-target
+key matches, and may be left empty if you always name them specifically.
 
 The four `workflow_*` keys belong to the batch driver rather than the
 web app, which is why they are separate: a thumbnail render and a

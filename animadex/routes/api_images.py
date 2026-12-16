@@ -22,10 +22,19 @@ images_bp = Blueprint('api_images', __name__)
 
 
 def _image_cache(resp, *, thumb: bool):
+    """Freshness for image responses.
+
+    Image URLs carry no version stamp, so a replaced file keeps the same
+    URL and the only way to notice the swap is to ask. At the default
+    max-age of 0 the browser revalidates on every load; an unchanged
+    image answers with a bare 304, which is both immediate and cheap
+    because the body is never resent. Raise the configured value to trade
+    promptness for fewer round trips.
+    """
     cfg = current_app.config['ANIMADEX'].cache
     secs = cfg.thumb_seconds if thumb else cfg.image_seconds
     resp.headers['Cache-Control'] = (
-        f'public, max-age={secs}, immutable' if secs else 'no-store')
+        f'public, max-age={secs}' if secs else 'no-cache')
     return resp
 
 
@@ -59,7 +68,8 @@ def _serve(mode: str, slug: str, *, want_thumb: bool):
     if not os.path.exists(dst):
         abort(404)
     mime = 'image/webp' if want_thumb else 'image/png'
-    return _image_cache(send_file(dst, mimetype=mime), thumb=want_thumb)
+    return _image_cache(send_file(dst, mimetype=mime, conditional=True),
+                       thumb=want_thumb)
 
 
 @images_bp.route('/thumb/<mode>/<path:slug>')
@@ -81,4 +91,6 @@ def copyright_thumb(slug):
     path = thumb_path(cfg, 'copyrights', fname)
     if not os.path.exists(path):
         abort(404)
-    return _image_cache(send_file(path, mimetype='image/webp'), thumb=True)
+    return _image_cache(send_file(path, mimetype='image/webp',
+                                conditional=True),
+                       thumb=True)

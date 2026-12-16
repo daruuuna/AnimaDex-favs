@@ -1,8 +1,6 @@
-"""GET /sitemap.xml -- one <url> per character, lastmod from image_version."""
+"""GET /sitemap.xml -- one <url> per character."""
 
 from __future__ import annotations
-
-import datetime as dt
 
 from flask import Blueprint, Response, current_app, g, render_template
 
@@ -15,15 +13,11 @@ sitemap_bp = Blueprint('sitemap', __name__)
 def sitemap():
     rows = db.all_character_slugs(g.db)
     site_origin = current_app.config['ANIMADEX'].server_origin
-    urls = []
-    for r in rows:
-        v = r['image_version']
-        lastmod = dt.datetime.utcfromtimestamp(v).strftime('%Y-%m-%d') \
-            if v else ''
-        urls.append({
-            'loc': f'{site_origin}/c/{r["slug"]}',
-            'lastmod': lastmod,
-        })
+    # No lastmod: nothing in the database records when an image was last
+    # replaced, and stat-ing 30k files on every request to find out would
+    # cost far more than the tag is worth for a crawler that is unlikely
+    # to visit a private install at all.
+    urls = [{'loc': f'{site_origin}/c/{r["slug"]}'} for r in rows]
     body = render_template('sitemap.xml',
                            site_origin=site_origin,
                            urls=urls)

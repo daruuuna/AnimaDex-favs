@@ -12,7 +12,6 @@ drop and rebuild.
 from __future__ import annotations
 
 import sqlite3
-import time
 import zlib
 from pathlib import Path
 
@@ -58,9 +57,9 @@ ARTIST_CSV_COLUMNS = ('artist', 'name', 'name_lower', 'trigger', 'count',
 
 _CHAR_RESULT = ('character', 'copyright', 'name', 'copyright_name',
                 'trigger', 'core_tags', 'base_character', 'count', 'url',
-                'imgname', 'thumbname', 'image_version')
+                'imgname', 'thumbname')
 _ARTIST_RESULT = ('artist', 'name', 'trigger', 'count', 'url',
-                  'imgname', 'thumbname', 'image_version',
+                  'imgname', 'thumbname',
                   'uniqueness_score', 'danbooru_id', 'uniqueness_rank')
 
 
@@ -226,9 +225,6 @@ def _migrate(conn: sqlite3.Connection) -> None:
     PRAGMA returns the current schema and we only ALTER if a column is
     actually missing."""
     char_cols = {r[1] for r in conn.execute('PRAGMA table_info(characters)')}
-    if 'image_version' not in char_cols:
-        conn.execute('ALTER TABLE characters ADD COLUMN '
-                     'image_version INTEGER NOT NULL DEFAULT 0')
     # Added with the rebuilt character dataset. NOT NULL with a '' default
     # rather than nullable: a character from an older CSV really is
     # ungrouped, and the frontend should not have to branch on NULL.
@@ -238,9 +234,6 @@ def _migrate(conn: sqlite3.Connection) -> None:
     conn.execute('CREATE INDEX IF NOT EXISTS idx_char_base '
                  'ON characters(base_character)')
     artist_cols = {r[1] for r in conn.execute('PRAGMA table_info(artists)')}
-    if 'image_version' not in artist_cols:
-        conn.execute('ALTER TABLE artists ADD COLUMN '
-                     'image_version INTEGER NOT NULL DEFAULT 0')
     # Added with the uniqueness dataset. Nullable with no default: an
     # artist ingested from an older CSV genuinely has no rank, which is
     # a different state from rank 1.
@@ -330,13 +323,13 @@ def count_copyrights(conn) -> int:
 
 def get_character(conn, slug):
     return conn.execute(
-        'SELECT imgname, thumbname, image_version FROM characters '
+        'SELECT imgname, thumbname FROM characters '
         'WHERE character = ?', (slug,)).fetchone()
 
 
 def get_artist(conn, slug):
     return conn.execute(
-        'SELECT imgname, thumbname, image_version FROM artists '
+        'SELECT imgname, thumbname FROM artists '
         'WHERE artist = ?', (slug,)).fetchone()
 
 
@@ -344,22 +337,15 @@ def character_detail(conn, slug):
     """Full row for the /c/<slug> SEO landing page."""
     return conn.execute(
         'SELECT character, copyright, name, copyright_name, trigger, '
-        '       core_tags, count, url, imgname, thumbname, image_version '
+        '       core_tags, count, url, imgname, thumbname '
         'FROM characters WHERE character = ?', (slug,)).fetchone()
 
 
 def all_character_slugs(conn):
     """For sitemap generation."""
     return conn.execute(
-        'SELECT character AS slug, image_version FROM characters '
+        'SELECT character AS slug FROM characters '
         'ORDER BY count DESC, name_lower').fetchall()
-
-
-def copyright_version(conn, filename: str) -> int:
-    row = conn.execute(
-        'SELECT version FROM copyright_versions WHERE filename = ?',
-        (filename,)).fetchone()
-    return int(row[0]) if row else 0
 
 
 def _seed(value):
@@ -616,7 +602,7 @@ def _variant_select():
 _ENTITY_UNION = """
   SELECT 'characters' AS kind, character AS slug, name, name_lower,
          trigger, count, url, core_tags, copyright,
-         copyright_name, image_version, search_blob,
+         copyright_name, search_blob,
          base_character,
          (SELECT f.created_at FROM favourites f
            WHERE f.kind = 'characters'
@@ -634,7 +620,7 @@ _ENTITY_UNION = """
   UNION ALL
   SELECT 'artists' AS kind, artist AS slug, name, name_lower,
          trigger, count, url, '' AS core_tags, '' AS copyright,
-         '' AS copyright_name, image_version, search_blob,
+         '' AS copyright_name, search_blob,
          '' AS base_character,
          (SELECT f.created_at FROM favourites f
            WHERE f.kind = 'artists'
@@ -1442,7 +1428,7 @@ def collection_path_map(conn):
 _COLL_UNION = """
   SELECT 'characters' AS kind, character AS slug, name, name_lower,
          trigger, count, url, core_tags, copyright,
-         copyright_name, image_version, search_blob,
+         copyright_name, search_blob,
          base_character,
          NULL AS fav_created,
          (SELECT r.value FROM ratings r WHERE r.kind = 'characters'
@@ -1459,7 +1445,7 @@ _COLL_UNION = """
   UNION ALL
   SELECT 'artists' AS kind, artist AS slug, name, name_lower,
          trigger, count, url, '' AS core_tags, '' AS copyright,
-         '' AS copyright_name, image_version, search_blob,
+         '' AS copyright_name, search_blob,
          '' AS base_character,
          NULL AS fav_created,
          (SELECT r.value FROM ratings r WHERE r.kind = 'artists'
@@ -1664,36 +1650,4 @@ def set_meta(conn, key, value):
         'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
         (key, str(value)))
 
-
-# --- pipeline helpers (version bumps + lookups) ------------------------
-def bump_character_version(conn, slug: str, version: int | None = None) -> int:
-    """Stamp characters.image_version, raising it to `version` (default
-    = current epoch). Returns the value written."""
-    v = int(version if version is not None else time.time())
-    conn.execute(
-        'UPDATE characters '
-        'SET image_version = MAX(image_version, ?) WHERE character = ?',
-        (v, slug))
-    return v
-
-
-def bump_artist_version(conn, slug: str, version: int | None = None) -> int:
-    v = int(version if version is not None else time.time())
-    conn.execute(
-        'UPDATE artists '
-        'SET image_version = MAX(image_version, ?) WHERE artist = ?',
-        (v, slug))
-    return v
-
-
-def bump_copyright_version(conn, filename: str,
-                           version: int | None = None) -> int:
-    """Upsert the copyright_versions side-table."""
-    v = int(version if version is not None else time.time())
-    conn.execute(
-        'INSERT INTO copyright_versions(filename, version) VALUES (?, ?) '
-        'ON CONFLICT(filename) DO UPDATE SET '
-        'version = MAX(copyright_versions.version, excluded.version)',
-        (filename, v))
-    return v
 

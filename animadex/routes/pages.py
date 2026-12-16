@@ -37,31 +37,29 @@ def _landing_pool(conn):
     if data is not None and time.monotonic() < expires:
         return data
     chars = conn.execute(
-        'SELECT character AS slug, image_version FROM characters '
+        'SELECT character AS slug FROM characters '
         'ORDER BY count DESC LIMIT 300').fetchall()
     artists = conn.execute(
-        'SELECT artist AS slug, image_version FROM artists '
+        'SELECT artist AS slug FROM artists '
         'ORDER BY count DESC LIMIT 200').fetchall()
-    data = ([(r['slug'], r['image_version']) for r in chars],
-            [(r['slug'], r['image_version']) for r in artists])
+    data = ([r['slug'] for r in chars], [r['slug'] for r in artists])
     _landing_pool_cache = (time.monotonic() + LANDING_COUNTS_TTL, data)
     return data
 
 
 def _landing_collage(conn, n_char=14, n_artist=6):
     chars, artists = _landing_pool(conn)
-    pool = (
-        [('characters', s, v)
-         for s, v in random.sample(chars, min(n_char, len(chars)))] +
-        [('artists', s, v)
-         for s, v in random.sample(artists, min(n_artist, len(artists)))])
+    pool = ([('characters', s)
+             for s in random.sample(chars, min(n_char, len(chars)))] +
+            [('artists', s)
+             for s in random.sample(artists, min(n_artist, len(artists)))])
     random.shuffle(pool)
     items = []
-    for mode, slug, version in pool:
+    for mode, slug in pool:
         blur = (0.0 if random.random() < 0.45
                 else round(random.uniform(1.5, 5), 1))
         items.append({
-            'url':     thumb_url(mode, slug, version),
+            'url':     thumb_url(mode, slug),
             'top':     round(random.uniform(-4, 88), 1),
             'left':    round(random.uniform(-5, 92), 1),
             'w':       random.randint(110, 230),
@@ -123,7 +121,6 @@ def character_page(slug):
         abort(404)
     tags = [t.strip() for t in (row['core_tags'] or '').split(',')
             if t.strip()][:TAG_LIMIT]
-    v = row['image_version']
     site_origin = current_app.config['ANIMADEX'].server_origin
     resp = current_app.make_response(render_template(
         'character.html',
@@ -131,8 +128,8 @@ def character_page(slug):
         tags=tags,
         tag_count=len(tags),
         tags_preview=', '.join(tags[:TAGS_PREVIEW_N]),
-        thumb_url=thumb_url('characters', slug, v),
-        img_url=img_url('characters', slug, v),
+        thumb_url=thumb_url('characters', slug),
+        img_url=img_url('characters', slug),
         count_fmt=f"{int(row['count'] or 0):,}",
         site_origin=site_origin,
     ))

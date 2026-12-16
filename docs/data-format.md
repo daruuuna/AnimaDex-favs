@@ -74,8 +74,8 @@ artist,trigger,count,url
 
 ## Image directory layout
 
-The orchestrator expects (and creates) this layout under
-`[paths].<mode>_dir`:
+The app expects this layout under `[paths].<mode>_dir`, and the
+installer creates the folders:
 
 ```
 characters/

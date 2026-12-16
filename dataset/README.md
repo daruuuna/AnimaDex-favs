@@ -178,7 +178,7 @@ included; they would balloon the repo. Against 74,163 catalogue entries
 that is a very thin covering, so most tiles render without a preview and
 the gallery's "View full" link will 404 until you generate or drop in
 your own. These thumbnails are remnants from upstream. See
-`docs/pipeline.md`.
+`scripts/README.md` for the generator that fills them in.
 
 ## Re-seeding
 

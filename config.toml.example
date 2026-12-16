@@ -30,17 +30,19 @@ thumb_quality = 82            # WebP quality (0-100)
 
 [cache]
 # All values are HTTP Cache-Control max-age in seconds.
-# Defaults below are tuned for LOCAL DEV (short / zero) so changes are
-# visible immediately. Self-hosters serving the public should raise
-# them -- e.g. landing 300, character 3600, api 60.
+# Everything defaults to zero: this is a private install, so a page should
+# show what the database and the filesystem hold right now, not what a
+# cache remembered.
 landing_seconds   = 0
 character_seconds = 0
 api_seconds       = 0
-# Images get a long TTL because every URL is cache-busted with ?v=<mtime>
-# whenever the underlying file changes. Tweak only if you don't trust
-# upstream caches to honour Cache-Control.
-image_seconds = 604800
-thumb_seconds = 604800
+# An image URL carries no version stamp, so a replaced file keeps the same
+# address. At 0 the browser re-asks on every load and an unchanged image
+# answers 304 without resending the body -- immediate and still cheap.
+# Raise these only to cut round trips, accepting that a swapped image then
+# appears up to that many seconds late.
+image_seconds = 0
+thumb_seconds = 0
 
 [ratelimit]
 # Per-IP sliding-window rate limit. Format is "count/window-seconds".
@@ -52,11 +54,11 @@ sustained     = "2000/300"
 block_seconds = 600
 
 [generation]
-# Configure ONLY if you want AnimaDex to (re)render images via ComfyUI.
-# Leaving workflow_file empty disables generation -- the pipeline still
-# runs the DB and thumbnail steps for images you place by hand.
+# AnimaDex itself never renders anything: it serves whatever image files
+# are in the data folders, however you made them. This section is read
+# only by scripts/generate_images.py.
 comfyui_url   = "http://127.0.0.1:8188/"
-workflow_file = ""
+workflow_file = ""            # fallback for every kind and target
 
 # Used by scripts/generate_images.py, which walks the dataset and renders
 # one image per artist. It needs a workflow per kind of output, because a
