@@ -2,21 +2,21 @@
 # AnimaDex installer (POSIX).
 #
 # Usage:
-#   ./install.sh                    Core install.
-#   ./install.sh --with-generation  Also install the ComfyUI client deps.
-#   ./install.sh --all              Same as --with-generation.
+#   ./install.sh
+#
+# No options. The app needs only Flask and Pillow (requirements.txt).
+# Image generation is scripts/generate_images.py, which is standard
+# library only and drives a ComfyUI you already have running -- so there
+# is nothing extra for the installer to fetch on its behalf.
 
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
-WITH_GENERATION=0
 for arg in "$@"; do
     case "$arg" in
-        --with-generation) WITH_GENERATION=1 ;;
-        --all)            WITH_GENERATION=1 ;;
         -h|--help)
-            sed -n '2,7p' "$0"; exit 0 ;;
+            sed -n '2,10p' "$0"; exit 0 ;;
         *) echo "Unknown arg: $arg" >&2; exit 2 ;;
     esac
 done
@@ -45,9 +45,6 @@ fi
 # --- 3. deps ---
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-if [ "$WITH_GENERATION" = "1" ]; then
-    python -m pip install -r requirements-generation.txt
-fi
 python -m pip install -e .
 
 # --- 4. config ---

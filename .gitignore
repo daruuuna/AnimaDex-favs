@@ -39,9 +39,6 @@ Thumbs.db
 *.swp
 *~
 
-# Generated models cache (artist scorer)
-models/
-
 # Logs
 *.log
  

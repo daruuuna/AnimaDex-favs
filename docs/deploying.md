@@ -82,18 +82,25 @@ default; cache key is based on URL path, not querystring).
 
 The two things you can't regenerate are:
 
-1. `<data_dir>/animadex.db` -- the catalogue plus your `favourites`
-   table, and the `*_built_at` meta keys. Run
+1. `<data_dir>/animadex.db` -- one file holding both the catalogue and
+   everything you produce by using the app: `favourites`, `ratings`,
+   `notes`, and `collections` with `collection_members`. Run
    `sqlite3 animadex.db ".backup '/path/to/backup.db'"` for a hot
    backup; cron it nightly.
 2. Your image folders, if you've been generating them locally rather
    than pulling from a deterministic source.
 
-Everything else (the schema, the CSVs) can be rebuilt from scratch.
+The split matters when something goes wrong. The catalogue tables are
+rebuildable from the CSVs in `dataset/`, so losing them costs a re-ingest
+and nothing else. Your own tables are not rebuildable, and a full
+catalogue rebuild deliberately leaves them alone -- they are keyed to the
+entry, not to the row that described it.
 
-The favourites table is also exportable as CSV or plain text from the
+The favourites list is also exportable as CSV or plain text from the
 favourites page, or via `GET /api/favourites/export?format=csv` -- a
-second copy in a format you can feed straight back in.
+second copy in a format you can feed straight back in. Ratings, notes and
+collection memberships have no separate export, so the database backup is
+their only one.
 
 ## Updates
 

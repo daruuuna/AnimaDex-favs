@@ -296,7 +296,7 @@ def main(argv=None):
     state = {'version': man['version'], 'chars': cver, 'artists': aver,
              'copyrights': pver}
     state_path.write_text(json.dumps(state), encoding='utf-8')
-    print(f"\nDone. Start the gallery with  run.bat  (or run.sh).")
+    print("\nDone. Start the gallery with  run.bat  (or run.sh).")
 
 
 if __name__ == '__main__':

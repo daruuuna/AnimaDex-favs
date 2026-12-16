@@ -1010,8 +1010,10 @@ NOTE_MAX_CHARS = 2000
 def set_note(conn, kind, slug, text):
     """Attach a scratchpad note to one card. Empty text clears it.
 
-    Returns whether a note survives, so the browser can repaint the tile
-    without asking the server what it now looks like.
+    Returns whether a note survives, which is the whole answer for a
+    caller that only needs yes/no -- the favourites importer counts on it.
+    The web route ignores it and reads the text back instead, because the
+    browser needs the trimmed wording to repaint the tile in one step.
 
     Refuses a slug the catalogue does not know. Ratings are more forgiving
     -- they are set by clicking stars on a card already on screen -- but

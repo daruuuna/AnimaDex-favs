@@ -2,25 +2,18 @@
 REM AnimaDex installer (Windows).
 REM
 REM Usage:
-REM   install.bat                     Core install.
-REM   install.bat --with-scoring      Also install artist-scorer deps.
-REM   install.bat --with-generation   Also install ComfyUI client deps.
-REM   install.bat --all               Both extras.
+REM   install.bat
+REM
+REM No options. The app needs only Flask and Pillow (requirements.txt).
+REM Image generation is scripts\generate_images.py, which is standard
+REM library only and drives a ComfyUI you already have running -- so
+REM there is nothing extra for the installer to fetch on its behalf.
+REM Unlike install.sh, unrecognised arguments are ignored rather than
+REM rejected, because argument handling is unusually verbose in batch.
 
 setlocal EnableDelayedExpansion
 
 cd /d "%~dp0"
-
-set WITH_SCORING=0
-set WITH_GENERATION=0
-:argloop
-if "%~1"=="" goto argsdone
-if /I "%~1"=="--with-scoring"     set WITH_SCORING=1
-if /I "%~1"=="--with-generation"  set WITH_GENERATION=1
-if /I "%~1"=="--all"              ( set WITH_SCORING=1 & set WITH_GENERATION=1 )
-shift
-goto argloop
-:argsdone
 
 REM --- 1. Python check ---
 where python >nul 2>nul
@@ -41,8 +34,6 @@ call .venv\Scripts\activate.bat
 REM --- 3. deps ---
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-if "!WITH_SCORING!"=="1"     python -m pip install -r requirements-scoring.txt
-if "!WITH_GENERATION!"=="1"  python -m pip install -r requirements-generation.txt
 python -m pip install -e .
 
 REM --- 4. config ---

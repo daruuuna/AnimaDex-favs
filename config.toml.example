@@ -57,3 +57,16 @@ block_seconds = 600
 # runs the DB and thumbnail steps for images you place by hand.
 comfyui_url   = "http://127.0.0.1:8188/"
 workflow_file = ""
+
+# Used by scripts/generate_images.py, which walks the dataset and renders
+# one image per artist. It needs a workflow per kind of output, because a
+# thumbnail and a full-sized render are different files by construction:
+# different resolution, different quality settings, often a different save
+# node. Fill in whichever you have. --workflow overrides these for a
+# one-off, and one left empty falls back to workflow_file above.
+#
+# Paths may be absolute, start with ~, or be relative to this repository.
+workflow_artist_thumbs    = ""
+workflow_artist_fulls     = ""
+workflow_character_thumbs = ""
+workflow_character_fulls  = ""

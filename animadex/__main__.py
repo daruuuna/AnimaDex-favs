@@ -24,8 +24,11 @@ def _cmd_serve(args):
     from .app import create_app
     cfg = load_config()
     app = create_app(cfg)
+    # --dev turns debug on for this run only. It never writes to
+    # config.toml, so a server left running from a unit file is unaffected
+    # by someone trying it out by hand.
     app.run(host=cfg.server.host, port=cfg.server.port,
-            debug=cfg.server.debug, threaded=True)
+            debug=bool(cfg.server.debug or args.dev), threaded=True)
 
 
 def _cmd_pipeline(args):
@@ -125,6 +128,10 @@ def main(argv=None):
     sub = p.add_subparsers(dest='cmd', required=True)
 
     s = sub.add_parser('serve', help='Start the Flask web app.')
+    s.add_argument('--dev', action='store_true',
+                   help='Flask debug mode for this run: reloader on save, '
+                        'tracebacks in the browser. Overrides '
+                        '[server].debug without editing it.')
     s.set_defaults(func=_cmd_serve)
 
     s = sub.add_parser('pipeline',

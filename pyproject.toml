@@ -14,9 +14,6 @@ dependencies = [
     "Pillow>=10.0",
 ]
 
-[project.optional-dependencies]
-generation = ["requests>=2.31"]
-
 [project.scripts]
 animadex = "animadex.__main__:main"
 

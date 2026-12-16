@@ -103,12 +103,34 @@ never throttled. Set `enabled = false` to disable entirely.
 ```toml
 comfyui_url   = "http://127.0.0.1:8188/"
 workflow_file = ""            # empty = generation disabled
+
+# Used only by scripts/generate_images.py
+workflow_artist_thumbs    = ""
+workflow_artist_fulls     = ""
+workflow_character_thumbs = ""
+workflow_character_fulls  = ""
 ```
+
+`comfyui_url` points at a ComfyUI that is already running. This project
+never starts or stops one, so on a machine where ComfyUI listens on a
+non-default port -- or on a different box entirely -- this is the knob.
 
 When `workflow_file` is empty, the pipeline orchestrator skips the
 "render image" step and just notes any missing images so you can drop
 them in by hand. Set it to a ComfyUI workflow JSON path to wire up
 automated generation -- see `docs/pipeline.md`.
+
+The four `workflow_*` keys belong to the batch driver rather than the
+web app, which is why they are separate: a thumbnail render and a
+full-sized render are different workflow files by construction, and an
+artist workflow and a character workflow differ again. The name is built
+from the run's kind and target, so `--kind artist --target thumbs` reads
+`workflow_artist_thumbs`. Anything left empty falls back to
+`workflow_file`, and `--workflow` overrides the lot for a one-off.
+
+Paths may be absolute, begin with `~`, or be relative to the repository.
+Run the driver with `--dry-run` and its opening lines report which source
+every value came from.
 
 ## Environment-variable override examples
 

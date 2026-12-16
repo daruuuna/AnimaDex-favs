@@ -71,7 +71,11 @@ def api_note_set():
         if not db.fav_entity_exists(conn, kind, slug):
             return _fail('no such entry', 404)
         try:
-            kept = db.set_note(conn, kind, slug, text)
+            # The stored text is read straight back and returned, which
+            # tells the browser everything a repaint needs -- including
+            # the whitespace trimming. set_note's own boolean is for
+            # callers like the favourites importer that only want yes/no.
+            db.set_note(conn, kind, slug, text)
         except ValueError as ex:
             return _fail(str(ex))
         conn.commit()
